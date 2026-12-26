@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestNormalizeHost(t *testing.T) {
@@ -57,5 +59,53 @@ func TestNormalizeHost_APIBaseHint(t *testing.T) {
 	}
 	if !strings.Contains(typed.Hint, "origin") || !strings.Contains(typed.Hint, "/api/v1") {
 		t.Fatalf("hint does not explain the fix: %q", typed.Hint)
+	}
+}
+
+func TestValidateHTTPURLNamesRejectedValue(t *testing.T) {
+	cases := []struct {
+		name      string
+		value     string
+		wantInMsg string
+	}{
+		{"missing scheme", "kb.example.com", `"kb.example.com"`},
+		{"wrong scheme", "ftp://kb.example.com", `"ftp://kb.example.com"`},
+		{"missing host", "https://", `"https://"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateHTTPURL("--host", tc.value)
+			require.Error(t, err)
+			var typed *Error
+			require.ErrorAs(t, err, &typed)
+			require.Equal(t, CodeInputInvalidArgument, typed.Code)
+			require.Contains(t, typed.Message, tc.wantInMsg)
+			require.NotContains(t, typed.Message, `got ""`)
+		})
+	}
+}
+
+func TestValidateHTTPURLSchemeHintIsGeneric(t *testing.T) {
+	err := ValidateHTTPURL("<url>", "not-a-url")
+	var typed *Error
+	require.ErrorAs(t, err, &typed)
+	require.Contains(t, typed.Message, `"not-a-url"`)
+	require.Contains(t, typed.Hint, "https://example.com")
+	require.NotContains(t, typed.Hint, "kb.example.com")
+}
+
+func TestValidateHTTPURLAcceptsHTTPAndHTTPS(t *testing.T) {
+	for _, value := range []string{"http://kb.example.com", "https://kb.example.com:8080/base"} {
+		require.NoError(t, ValidateHTTPURL("--host", value))
+	}
+}
+
+func TestNormalizeHostQuotesTypedValue(t *testing.T) {
+	for _, value := range []string{"https://", "kb.example.com"} {
+		_, err := NormalizeHost(value)
+		require.Error(t, err)
+		var typed *Error
+		require.ErrorAs(t, err, &typed)
+		require.Contains(t, typed.Message, `"`+value+`"`)
 	}
 }

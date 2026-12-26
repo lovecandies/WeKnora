@@ -57,10 +57,13 @@ func ValidateHTTPURL(flagLabel, value string) error {
 		return NewError(CodeInputInvalidArgument, fmt.Sprintf("%s %q is not a valid URL: %v", flagLabel, value, err))
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
+		// Quote the value the caller typed rather than the parsed scheme: a
+		// scheme-less value parses to u.Scheme == "", and `got ""` reads as
+		// "nothing was passed" instead of naming the malformed input.
 		return &Error{
 			Code:    CodeInputInvalidArgument,
-			Message: fmt.Sprintf("%s scheme must be http or https, got %q", flagLabel, u.Scheme),
-			Hint:    "example: https://kb.example.com",
+			Message: fmt.Sprintf("%s %q must start with http:// or https://", flagLabel, value),
+			Hint:    "example: https://example.com",
 		}
 	}
 	if u.Host == "" {
