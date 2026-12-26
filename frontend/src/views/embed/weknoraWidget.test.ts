@@ -17,7 +17,9 @@ interface FakeElement {
   tagName: string
   type: string
   src: string
+  alt: string
   textContent: string
+  innerHTML: string
   style: Record<string, string>
   attrs: Record<string, string>
   children: FakeElement[]
@@ -37,7 +39,9 @@ function createFakeElement(tag: string, posted: PostedMessage[]): FakeElement {
     tagName: tag.toUpperCase(),
     type: '',
     src: '',
+    alt: '',
     textContent: '',
+    innerHTML: '',
     style: { cssText: '', display: '', opacity: '' },
     attrs: {},
     children: [],
@@ -703,4 +707,128 @@ test('unloading signal before reload queues openWithQuery called prior to new bo
       ['open_with_query', { query: 'Query during reload window' }],
     ],
   )
+})
+
+test('default launcher emoji remains unchanged and toggles to close cross', async (t) => {
+  const h = createWidgetHarness()
+  t.after(() => h.WeKnora.destroy())
+  const widget = h.WeKnora.init({
+    channel: 'ch-1',
+    token: 'em_tok',
+    baseUrl: 'https://embed.example',
+  })
+
+  const launcher = h.body.children[0]
+  assert.equal(launcher.tagName, 'BUTTON')
+  assert.equal(launcher.textContent, '💬')
+
+  widget.open()
+  assert.equal(launcher.textContent, '✕')
+
+  widget.close()
+  assert.equal(launcher.textContent, '💬')
+})
+
+test('caller-provided inline SVG launcher icon is used only while closed', async (t) => {
+  const h = createWidgetHarness()
+  t.after(() => h.WeKnora.destroy())
+  const svg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 4h16v16H4z"/></svg>'
+  const widget = h.WeKnora.init({
+    channel: 'ch-1',
+    token: 'em_tok',
+    baseUrl: 'https://embed.example',
+    icon: svg,
+  })
+
+  const launcher = h.body.children[0]
+  assert.match(launcher.style.cssText, /display:flex/)
+  assert.equal(launcher.textContent, '')
+  assert.equal(launcher.children.length, 1)
+  const icon = launcher.children[0]
+  assert.equal(icon.tagName, 'SPAN')
+  assert.equal(icon.innerHTML, svg)
+  assert.equal(icon.getAttribute('aria-hidden'), 'true')
+  assert.match(icon.style.cssText, /width:26px;height:26px/)
+
+  widget.open()
+  assert.equal(launcher.textContent, '✕')
+  assert.equal(icon.parentNode, null)
+
+  widget.close()
+  assert.equal(launcher.textContent, '')
+  assert.equal(launcher.children[0], icon)
+  assert.equal(icon.parentNode, launcher)
+})
+
+test('caller-provided image URL launcher icon uses an image and unsafe icons fall back', async (t) => {
+  const h = createWidgetHarness()
+  t.after(() => h.WeKnora.destroy())
+  const iconUrl = 'https://cdn.example/avatar.svg?v=1'
+  const widget = h.WeKnora.init({
+    channel: 'ch-1',
+    token: 'em_tok',
+    baseUrl: 'https://embed.example',
+    icon: iconUrl,
+  })
+
+  const launcher = h.body.children[0]
+  assert.equal(launcher.children.length, 1)
+  const icon = launcher.children[0]
+  assert.equal(icon.tagName, 'IMG')
+  assert.equal(icon.src, iconUrl)
+  assert.equal(icon.alt, '')
+  assert.equal(icon.getAttribute('aria-hidden'), 'true')
+  assert.equal(icon.getAttribute('draggable'), 'false')
+  assert.match(icon.style.cssText, /width:26px;height:26px/)
+
+  widget.open()
+  assert.equal(launcher.textContent, '✕')
+  assert.equal(icon.parentNode, null)
+  widget.close()
+  assert.equal(launcher.children[0], icon)
+
+  h.WeKnora.init({
+    channel: 'ch-1',
+    token: 'em_tok',
+    baseUrl: 'https://embed.example',
+    icon: 'javascript:alert(1)',
+  })
+  const fallbackLauncher = h.body.children[0]
+  assert.equal(fallbackLauncher.textContent, '💬')
+  assert.equal(fallbackLauncher.children.length, 0)
+
+  h.WeKnora.init({
+    channel: 'ch-1',
+    token: 'em_tok',
+    baseUrl: 'https://embed.example',
+    icon: '<svg onload="alert(1)"></svg>',
+  })
+  const unsafeSvgLauncher = h.body.children[0]
+  assert.equal(unsafeSvgLauncher.textContent, '💬')
+  assert.equal(unsafeSvgLauncher.children.length, 0)
+})
+
+test('emits token_load_failed error event when token endpoint fails', async (t) => {
+  const h = createWidgetHarness(async () => {
+    throw new Error('endpoint offline')
+  })
+  t.after(() => h.WeKnora.destroy())
+  const errors: any[] = []
+  h.WeKnora.on('error', (event: any) => errors.push(event))
+  const widget = h.WeKnora.init({
+    channel: 'ch-1',
+    tokenEndpoint: 'https://host.example/embed-token',
+    baseUrl: 'https://embed.example',
+  })
+
+  widget.open()
+  h.getIframe().dispatch('load')
+  await flushMicrotasks()
+
+  assert.equal(errors.length, 1)
+  assert.equal(errors[0].channelId, 'ch-1')
+  assert.equal(errors[0].code, 'token_load_failed')
+  assert.equal(errors[0].message, 'endpoint offline')
+  assert.equal(errors[0].error.message, 'endpoint offline')
+  assert.equal(h.errors.length > 0, true)
 })

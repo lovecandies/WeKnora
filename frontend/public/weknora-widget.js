@@ -2,9 +2,9 @@
  * WeKnora embed widget SDK — floating chat launcher.
  *
  * Programmatic:
- *   WeKnora.init({ channel, token, position, primaryColor, title, baseUrl })
+ *   WeKnora.init({ channel, token, position, primaryColor, title, icon, baseUrl })
  *   WeKnora.open() | close() | toggle() | destroy()
- *   WeKnora.on('ready', fn) | off('ready', fn)
+ *   WeKnora.on('ready', fn) | on('error', fn) | off(event, fn)
  *
  * Host context & actions (postMessage to iframe):
  *   WeKnora.setContext({ userId, page, ... })
@@ -76,6 +76,52 @@
     handlers.slice().forEach(function (fn) {
       try { fn(payload); } catch (e) { console.error('[WeKnora]', e); }
     });
+  }
+
+  function isSafeInlineSvg(value) {
+    if (!/^<svg(?:\s|>)/i.test(value)) return false;
+    if (/<(?:script|foreignObject|iframe|object|embed|style|link|meta)\b/i.test(value)) return false;
+    if (/\son[a-z]+\s*=/i.test(value)) return false;
+    if (/javascript:/i.test(value)) return false;
+    return true;
+  }
+
+  function normalizeLauncherIcon(raw) {
+    if (typeof raw !== 'string') return '';
+    var value = raw.trim();
+    if (!value) return '';
+    if (isSafeInlineSvg(value)) return value;
+    if (/^(?:javascript|vbscript):/i.test(value)) return '';
+    if (/^(?:https?:\/\/|\/\/|\/|\.\/|\.\.\/|data:image\/)/i.test(value)) return value;
+    if (!/\s/.test(value) && /\.(?:svg|png|jpe?g|gif|webp|ico)(?:[?#].*)?$/i.test(value)) return value;
+    return '';
+  }
+
+  function createLauncherIconNode(icon) {
+    if (isSafeInlineSvg(icon)) {
+      var wrapper = document.createElement('span');
+      wrapper.setAttribute('aria-hidden', 'true');
+      wrapper.style.cssText = 'display:flex;align-items:center;justify-content:center;width:26px;height:26px;pointer-events:none';
+      wrapper.innerHTML = icon;
+      if (typeof wrapper.querySelector === 'function') {
+        var svg = wrapper.querySelector('svg');
+        if (svg) {
+          svg.setAttribute('width', '26');
+          svg.setAttribute('height', '26');
+          svg.style.width = '26px';
+          svg.style.height = '26px';
+          svg.style.display = 'block';
+        }
+      }
+      return wrapper;
+    }
+    var img = document.createElement('img');
+    img.src = icon;
+    img.alt = '';
+    img.setAttribute('aria-hidden', 'true');
+    img.setAttribute('draggable', 'false');
+    img.style.cssText = 'width:26px;height:26px;object-fit:contain;display:block;pointer-events:none';
+    return img;
   }
 
   function createWidget(opts) {
@@ -168,7 +214,15 @@
           return tok;
         })
         .catch(function (e) {
-          if (epoch === tokenEpoch) console.error('[WeKnora] failed to load token', e);
+          if (epoch === tokenEpoch) {
+            console.error('[WeKnora] failed to load token', e);
+            emit('error', {
+              channelId: channelId,
+              code: 'token_load_failed',
+              message: e && e.message ? e.message : String(e),
+              error: e,
+            });
+          }
           throw e;
         })
         .then(
@@ -192,6 +246,7 @@
     var position = normalizePosition(opts.position);
     var primaryColor = opts.primaryColor || opts.primary_color || DEFAULT_COLOR;
     var title = opts.title || DEFAULT_TITLE;
+    var launcherIcon = normalizeLauncherIcon(opts.icon || opts.launcherIcon);
     var baseUrl = (opts.baseUrl || opts.base || '').replace(/\/$/, '');
     if (!baseUrl) {
       var script = document.currentScript;
@@ -222,7 +277,6 @@
     var launcher = document.createElement('button');
     launcher.type = 'button';
     launcher.setAttribute('aria-label', title);
-    launcher.textContent = '💬';
     launcher.style.cssText = [
       'position:fixed',
       'z-index:2147483000',
@@ -232,6 +286,11 @@
       'border:none',
       'cursor:pointer',
       'font-size:24px',
+      'line-height:1',
+      'padding:0',
+      'display:flex',
+      'align-items:center',
+      'justify-content:center',
       'box-shadow:0 4px 16px rgba(0,0,0,.18)',
       'background:' + primaryColor,
       'color:#fff',
@@ -239,6 +298,24 @@
       'transition:opacity .2s',
       positionStyles(position, 'launcher'),
     ].join(';');
+
+    var customIconNode = launcherIcon ? createLauncherIconNode(launcherIcon) : null;
+    function renderLauncherContent(isOpen) {
+      if (isOpen) {
+        if (customIconNode && customIconNode.parentNode) {
+          launcher.removeChild(customIconNode);
+        }
+        launcher.textContent = '✕';
+        return;
+      }
+      if (customIconNode) {
+        launcher.textContent = '';
+        if (!customIconNode.parentNode) launcher.appendChild(customIconNode);
+        return;
+      }
+      launcher.textContent = '💬';
+    }
+    renderLauncherContent(false);
 
     var panel = document.createElement('div');
     panel.style.cssText = [
@@ -597,7 +674,7 @@
         }
       }
       panel.style.display = panelOpen ? 'block' : 'none';
-      launcher.textContent = panelOpen ? '✕' : '💬';
+      renderLauncherContent(panelOpen);
       if (panelOpen) {
         emit('open', { channelId: channelId });
       } else {
@@ -713,6 +790,7 @@
         position: legacyScript.getAttribute('data-position'),
         primaryColor: legacyScript.getAttribute('data-primary-color'),
         title: legacyScript.getAttribute('data-title'),
+        icon: legacyScript.getAttribute('data-icon'),
         baseUrl: legacyScript.getAttribute('data-base-url'),
         width: legacyScript.getAttribute('data-width'),
         height: legacyScript.getAttribute('data-height'),
