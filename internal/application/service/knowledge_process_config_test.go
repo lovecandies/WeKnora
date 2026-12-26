@@ -695,6 +695,8 @@ func TestMergeParserEngineOverrides(t *testing.T) {
 	for _, key := range []string{
 		"mineru_endpoint", "mineru_vlm_server_url", "paddleocr_vl_cloud_base_url",
 		"paddleocr_vl_cloud_token", "odl_hybrid_url", "future_endpoint",
+		"paddleocr_vl_use_ocr_for_image_block", "paddleocr_vl_markdown_ignore_labels",
+		"paddleocr_vl_repetition_penalty",
 	} {
 		t.Run(key, func(t *testing.T) {
 			o := &types.KnowledgeProcessOverrides{
