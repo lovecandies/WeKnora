@@ -85,12 +85,17 @@ type WebSearchRequest struct {
 	IncludeDate bool
 	// Filters must be empty unless the provider's capabilities include Filters.
 	Filters WebSearchFilters
+	// Objective optionally describes the agent's goal in 1-3 sentences.
+	// It must be empty unless the provider's capabilities include Objective.
+	Objective string
 }
 
 // WebSearchCapabilities is what a provider type declares when it is registered.
 type WebSearchCapabilities struct {
 	// Filters means the provider accepts WebSearchRequest.Filters (country and freshness).
 	Filters bool
+	// Objective means the provider accepts WebSearchRequest.Objective.
+	Objective bool
 }
 
 // WebSearchClients names the readers registered for a provider type.

@@ -42,6 +42,8 @@ const (
 	webSearchFilteredCountHint = "country is a two-letter code or ALL; omit " +
 		"it to use the provider default (Brave: US, Serply and SearchApi: Google default). " +
 		"freshness is pd, pw, pm, or py. Brave also accepts YYYY-MM-DDtoYYYY-MM-DD."
+	webSearchObjectiveCountHint = "Include the place and the time range in the query. " +
+		"objective optionally summarizes what the agent is trying to accomplish in 1-3 sentences."
 )
 
 // WebSearchInput is the web_search schema for providers that have no region or date parameters.
@@ -60,6 +62,14 @@ type WebSearchFilteredInput struct {
 	Content   bool   `json:"content,omitempty" jsonschema:"Fetch page excerpts; default false"`
 }
 
+// WebSearchObjectiveInput is the web_search schema for providers that accept a goal objective.
+type WebSearchObjectiveInput struct {
+	Query     string `json:"query" jsonschema:"Search query string"`
+	Count     *int   `json:"count,omitempty" jsonschema:"Number of results to return (1 to the configured maximum)"`
+	Objective string `json:"objective,omitempty" jsonschema:"Optional 1-3 sentence summary of the agent's goal"`
+	Content   bool   `json:"content,omitempty" jsonschema:"Fetch page excerpts; default false"`
+}
+
 // WebSearchTool performs web searches and returns results
 type WebSearchTool struct {
 	BaseTool
@@ -67,19 +77,30 @@ type WebSearchTool struct {
 	pages      *WebFetchTool
 	maxResults int
 	filtered   bool // Brave, Serply, and SearchApi use WebSearchFilteredInput
+	objective  bool // providers such as Keenable use WebSearchObjectiveInput
 }
 
 // NewWebSearchTool creates a web_search tool for the provider resolved for this run.
-// Providers that support filters get the country and freshness parameters.
+// Providers that support filters get the country and freshness parameters; providers
+// that support objectives get the optional objective parameter.
 func NewWebSearchTool(provider interfaces.WebClient, maxResults int) *WebSearchTool {
 	if maxResults <= 0 {
 		maxResults = types.DefaultWebSearchMaxResults
 	}
 	maxResults = min(maxResults, 20)
-	filtered := provider != nil && provider.Capabilities().Filters
+	capabilities := types.WebSearchCapabilities{}
+	if provider != nil {
+		capabilities = provider.Capabilities()
+	}
+	filtered := capabilities.Filters
+	objective := capabilities.Objective
 	countHint := webSearchPlainCountHint
 	schema := utils.GenerateSchema[WebSearchInput]()
-	if filtered {
+	switch {
+	case objective:
+		countHint = webSearchObjectiveCountHint
+		schema = utils.GenerateSchema[WebSearchObjectiveInput]()
+	case filtered:
 		countHint = webSearchFilteredCountHint
 		schema = utils.GenerateSchema[WebSearchFilteredInput]()
 	}
@@ -93,6 +114,7 @@ func NewWebSearchTool(provider interfaces.WebClient, maxResults int) *WebSearchT
 		pages:      NewWebFetchTool(provider),
 		maxResults: maxResults,
 		filtered:   filtered,
+		objective:  objective,
 	}
 }
 
@@ -132,7 +154,14 @@ func patchWebSearchCountSchema(raw json.RawMessage, maxResults int) json.RawMess
 func (t *WebSearchTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
 	logger.Infof(ctx, "[Tool][WebSearch] Execute started")
 
-	var input WebSearchFilteredInput
+	var input struct {
+		Query     string `json:"query"`
+		Count     *int   `json:"count,omitempty"`
+		Country   string `json:"country,omitempty"`
+		Freshness string `json:"freshness,omitempty"`
+		Objective string `json:"objective,omitempty"`
+		Content   bool   `json:"content,omitempty"`
+	}
 	if err := json.Unmarshal(args, &input); err != nil {
 		logger.Errorf(ctx, "[Tool][WebSearch] Failed to parse args: %v", err)
 		return &types.ToolResult{
@@ -178,6 +207,10 @@ func (t *WebSearchTool) Execute(ctx context.Context, args json.RawMessage) (*typ
 			return &types.ToolResult{Success: false, Error: err.Error()}, nil
 		}
 	}
+	objective := ""
+	if t.objective {
+		objective = strings.TrimSpace(input.Objective)
+	}
 
 	// Parse query
 	query := strings.TrimSpace(input.Query)
@@ -205,7 +238,7 @@ func (t *WebSearchTool) Execute(ctx context.Context, args json.RawMessage) (*typ
 	}
 
 	webResults, err := t.provider.Search(ctx, types.WebSearchRequest{
-		Query: query, MaxResults: maxResults, IncludeDate: includeDate, Filters: filters,
+		Query: query, MaxResults: maxResults, IncludeDate: includeDate, Filters: filters, Objective: objective,
 	})
 	if err != nil {
 		logger.Errorf(ctx, "[Tool][WebSearch] Web search failed: %v", err)

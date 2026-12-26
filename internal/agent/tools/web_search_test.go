@@ -14,16 +14,17 @@ import (
 )
 
 type fakeWebSearchProvider struct {
-	results  []*types.WebSearchResult
-	request  types.WebSearchRequest
-	calls    int
-	filtered bool
-	mu       sync.Mutex
-	fetched  []string
+	results   []*types.WebSearchResult
+	request   types.WebSearchRequest
+	calls     int
+	filtered  bool
+	objective bool
+	mu        sync.Mutex
+	fetched   []string
 }
 
 func (p *fakeWebSearchProvider) Capabilities() types.WebSearchCapabilities {
-	return types.WebSearchCapabilities{Filters: p.filtered}
+	return types.WebSearchCapabilities{Filters: p.filtered, Objective: p.objective}
 }
 
 func (p *fakeWebSearchProvider) Fetch(_ context.Context, pageURL string) (*types.WebPage, error) {
@@ -243,6 +244,41 @@ func TestWebSearchSchemaFollowsProvider(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, result.Success)
 	require.Equal(t, types.WebSearchFilters{Country: "US", Freshness: "pd"}, braveSvc.request.Filters)
+}
+
+// TestWebSearchObjectiveSchemaAndRequest providers that declare Objective get the
+// optional objective parameter; other providers ignore it.
+func TestWebSearchObjectiveSchemaAndRequest(t *testing.T) {
+	svc := &fakeWebSearchProvider{
+		objective: true,
+		results:   []*types.WebSearchResult{{URL: "https://example.com/a", Title: "A", Snippet: "evidence"}},
+	}
+	tool := NewWebSearchTool(svc, 5)
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal(tool.Parameters(), &schema))
+	assert.Contains(t, schema["properties"].(map[string]any), "objective")
+	assert.Contains(t, tool.Description(), "1-3 sentence")
+
+	ctx := context.WithValue(t.Context(), types.TenantIDContextKey, uint64(1))
+	result, err := tool.Execute(ctx, json.RawMessage(`{"query":"docs","objective":"  find API reference  "}`))
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	assert.Equal(t, "find API reference", svc.request.Objective)
+
+	result, err = tool.Execute(ctx, json.RawMessage(`{"query":"docs","objective":"   "}`))
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	assert.Empty(t, svc.request.Objective)
+
+	plainSvc := &fakeWebSearchProvider{results: svc.results}
+	plain := NewWebSearchTool(plainSvc, 5)
+	var plainSchema map[string]any
+	require.NoError(t, json.Unmarshal(plain.Parameters(), &plainSchema))
+	assert.NotContains(t, plainSchema["properties"].(map[string]any), "objective")
+	result, err = plain.Execute(ctx, json.RawMessage(`{"query":"docs","objective":"ignored"}`))
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	assert.Empty(t, plainSvc.request.Objective)
 }
 
 // TestPatchWebSearchCountSchema the effective maximum must reach the schema, and

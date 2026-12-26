@@ -62,6 +62,51 @@ func TestKeenableProvider_Search_Keyless(t *testing.T) {
 	}
 }
 
+func TestKeenableProvider_Search_Objective(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		objective string
+		want      any
+	}{
+		{name: "set", objective: "  find the API reference  ", want: "find the API reference"},
+		{name: "blank omitted", objective: "   ", want: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bodies := make(chan map[string]any, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode request body: %v", err)
+				}
+				bodies <- body
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{}})
+			}))
+			defer srv.Close()
+
+			p := &KeenableProvider{client: srv.Client(), baseURL: srv.URL}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := p.Search(ctx, types.WebSearchRequest{
+				Query: "q", MaxResults: 5, Objective: tc.objective,
+			}); err != nil {
+				t.Fatalf("Search: %v", err)
+			}
+			body := <-bodies
+			got, ok := body["objective"]
+			if tc.want == nil {
+				if ok {
+					t.Fatalf("objective present for blank input: %v", got)
+				}
+				return
+			}
+			if got != tc.want {
+				t.Fatalf("objective = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestKeenableProvider_Search_SnippetMapping(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

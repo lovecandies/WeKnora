@@ -30,3 +30,17 @@ func TestRegistryClientsReportsFetchReader(t *testing.T) {
 		t.Fatal("missing type: want error")
 	}
 }
+
+func TestRegistryCapabilitiesReportsObjective(t *testing.T) {
+	search := func(types.WebSearchProviderParameters) (interfaces.WebSearcher, error) { return nil, nil }
+	r := NewRegistry()
+	r.Add(Spec{Type: "objective", Objective: true, Search: search})
+
+	got, err := r.Capabilities("objective")
+	if err != nil {
+		t.Fatalf("Capabilities: %v", err)
+	}
+	if !got.Objective || got.Filters {
+		t.Fatalf("capabilities = %+v, want Objective only", got)
+	}
+}
