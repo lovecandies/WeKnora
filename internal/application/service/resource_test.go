@@ -42,6 +42,67 @@ func TestResourceCatalogRegisterResolveAndDeduplicate(t *testing.T) {
 	require.Equal(t, "local", resource.Provider)
 }
 
+func TestResourceCatalogCreateAccessGrantDefaultTTLUsesEnv(t *testing.T) {
+	t.Setenv("WEKNORA_RESOURCE_GRANT_TTL", "3h")
+	t.Setenv("SYSTEM_SIGNING_KEY", "")
+	t.Setenv("SYSTEM_AES_KEY", "")
+	catalog, db := newResourceCatalogForTest(t)
+	ctx := context.Background()
+	ref, err := catalog.Register(
+		ctx,
+		9,
+		"local://9/exports/report.pdf",
+		interfaces.ResourceRegistration{OriginalName: "report.pdf"},
+	)
+	require.NoError(t, err)
+
+	before := time.Now().UTC()
+	token, err := catalog.CreateAccessGrant(ctx, ref, 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, token)
+
+	var storedGrant types.ResourceAccessGrant
+	require.NoError(t, db.Order("created_at DESC").First(&storedGrant).Error)
+	require.WithinDuration(t, before.Add(3*time.Hour), storedGrant.ExpiresAt.UTC(), time.Minute)
+}
+
+func TestResourceCatalogGrantTTLConfigDoesNotRewriteExistingGrant(t *testing.T) {
+	t.Setenv("WEKNORA_RESOURCE_GRANT_TTL", "3h")
+	t.Setenv("SYSTEM_SIGNING_KEY", "")
+	t.Setenv("SYSTEM_AES_KEY", "")
+	catalog, db := newResourceCatalogForTest(t)
+	ctx := context.Background()
+	ref, err := catalog.Register(
+		ctx,
+		9,
+		"local://9/exports/report.pdf",
+		interfaces.ResourceRegistration{OriginalName: "report.pdf"},
+	)
+	require.NoError(t, err)
+
+	firstToken, err := catalog.CreateAccessGrant(ctx, ref, 0)
+	require.NoError(t, err)
+	var firstGrant types.ResourceAccessGrant
+	require.NoError(t, db.Where("token_hash = ?", resourceLocationHash(firstToken)).First(&firstGrant).Error)
+
+	t.Setenv("WEKNORA_RESOURCE_GRANT_TTL", "1m")
+	secondToken, err := catalog.CreateAccessGrant(ctx, ref, 0)
+	require.NoError(t, err)
+	require.NotEqual(t, firstToken, secondToken)
+
+	var unchanged types.ResourceAccessGrant
+	require.NoError(t, db.Where("token_hash = ?", resourceLocationHash(firstToken)).First(&unchanged).Error)
+	require.True(t, firstGrant.ExpiresAt.Equal(unchanged.ExpiresAt),
+		"changing the env must not move an existing grant's expiry")
+	resource, err := catalog.ResolveAccessGrant(ctx, firstToken)
+	require.NoError(t, err)
+	require.EqualValues(t, 9, resource.TenantID)
+
+	var secondGrant types.ResourceAccessGrant
+	require.NoError(t, db.Where("token_hash = ?", resourceLocationHash(secondToken)).First(&secondGrant).Error)
+	require.WithinDuration(t, time.Now().UTC().Add(time.Minute), secondGrant.ExpiresAt.UTC(), time.Minute)
+}
+
 func TestResourceCatalogBindingAndAccessGrant(t *testing.T) {
 	catalog, db := newResourceCatalogForTest(t)
 	ctx := context.Background()

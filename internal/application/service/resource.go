@@ -16,9 +16,9 @@ import (
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
 	"gorm.io/gorm"
-)
 
-const defaultResourceGrantTTL = 2 * time.Hour
+	filesvc "github.com/Tencent/WeKnora/internal/application/service/file"
+)
 
 // ErrResourceNotFound indicates a resource:// handle does not resolve to an
 // active stored resource (either never existed or already marked deleted).
@@ -345,7 +345,7 @@ func (s *resourceCatalog) CreateAccessGrant(ctx context.Context, reference strin
 		return "", err
 	}
 	if ttl <= 0 {
-		ttl = defaultResourceGrantTTL
+		ttl = filesvc.ResourceGrantTTL()
 	}
 	// Opportunistic cleanup keeps high-volume IM rendering from accumulating
 	// expired capability rows; failure is non-fatal to the current grant.
