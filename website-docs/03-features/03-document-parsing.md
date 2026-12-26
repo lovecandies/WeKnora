@@ -413,6 +413,16 @@ gRPC 响应中不再返回 chunks（`ReadResponse` 没有 chunk 字段）；`Exc
 
 处理大文件时从内到外逐级留出余量，例如 PaddleOCR-VL 或 MinerU `90m`、docreader `100m`、文档处理 `2h`。
 
+自建 PaddleOCR-VL 引擎在工作区「解析引擎」设置中还支持以下识别参数（云端引擎保持不变）：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `paddleocr_vl_use_ocr_for_image_block` | `false` | 对版式模型识别为图片的区域（代码截图、界面图、框选文本等）执行 OCR，可能找回被丢弃的正文 |
+| `paddleocr_vl_markdown_ignore_labels` | `header,header_image,footer,footer_image,number,footnote,aside_text` | 逗号分隔的忽略版面标签；显式留空会清空列表（保留所有版面块），未配置时使用默认列表 |
+| `paddleocr_vl_repetition_penalty` | `1` | 大于 1 的值可减少重复输出；非法值或非正数回退默认值 |
+
+这些参数仅作用于工作区级解析引擎配置，不支持上传级覆盖。
+
 #### 安全与其他 {#_6-3-安全与其他}
 
 | 环境变量 | 说明 |

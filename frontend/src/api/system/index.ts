@@ -141,6 +141,9 @@ export interface ParserEngineConfig {
   paddleocr_vl_endpoint?: string
   paddleocr_vl_use_seal_recognition?: boolean | null
   paddleocr_vl_use_chart_recognition?: boolean | null
+  paddleocr_vl_use_ocr_for_image_block?: boolean | null
+  paddleocr_vl_markdown_ignore_labels?: string
+  paddleocr_vl_repetition_penalty?: number | null
   // PaddleOCR-VL 云 API 参数
   paddleocr_vl_cloud_token?: string
   paddleocr_vl_cloud_model?: string

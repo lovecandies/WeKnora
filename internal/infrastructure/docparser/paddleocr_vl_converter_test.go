@@ -2,11 +2,13 @@ package docparser
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -41,6 +43,118 @@ func TestPaddleOCRVLTimeoutConfig(t *testing.T) {
 			reader := NewPaddleOCRVLReader(nil)
 			if reader.timeout != tt.want {
 				t.Fatalf("timeout = %s, want %s", reader.timeout, tt.want)
+			}
+		})
+	}
+}
+
+func TestPaddleOCRVLRecognitionSettings(t *testing.T) {
+	configured := NewPaddleOCRVLReader(map[string]string{
+		"paddleocr_vl_use_ocr_for_image_block": "true",
+		"paddleocr_vl_markdown_ignore_labels":  " footnote, aside_text ,, ",
+		"paddleocr_vl_repetition_penalty":      "1.1",
+	})
+	if !configured.useOcrForImageBlock {
+		t.Fatal("useOcrForImageBlock should be true")
+	}
+	if !reflect.DeepEqual(configured.markdownIgnoreLabels, []string{"footnote", "aside_text"}) {
+		t.Fatalf("markdownIgnoreLabels = %v", configured.markdownIgnoreLabels)
+	}
+	if configured.repetitionPenalty != 1.1 {
+		t.Fatalf("repetitionPenalty = %v", configured.repetitionPenalty)
+	}
+
+	defaults := NewPaddleOCRVLReader(nil)
+	if defaults.useOcrForImageBlock || defaults.markdownIgnoreLabels != nil || defaults.repetitionPenalty != 0 {
+		t.Fatalf("defaults changed: %+v", defaults)
+	}
+
+	cleared := NewPaddleOCRVLReader(map[string]string{
+		"paddleocr_vl_markdown_ignore_labels": "",
+	})
+	if cleared.markdownIgnoreLabels == nil || len(cleared.markdownIgnoreLabels) != 0 {
+		t.Fatalf("empty label list must be explicit empty, got %#v", cleared.markdownIgnoreLabels)
+	}
+	for _, value := range []string{"", "0", "-1", "not-a-number", "NaN", "+Inf"} {
+		reader := NewPaddleOCRVLReader(map[string]string{"paddleocr_vl_repetition_penalty": value})
+		if reader.repetitionPenalty != 0 {
+			t.Fatalf("invalid repetition penalty %q accepted as %v", value, reader.repetitionPenalty)
+		}
+	}
+}
+
+func TestPaddleOCRVLRecognitionPayloadOverrides(t *testing.T) {
+	utils.SetSSRFWhitelistFromRaw("127.0.0.1,localhost")
+	t.Cleanup(func() { utils.SetSSRFWhitelistFromRaw("") })
+
+	for _, tc := range []struct {
+		name        string
+		overrides   map[string]string
+		wantUseOCR  bool
+		wantLabels  []any
+		wantPenalty float64
+	}{
+		{
+			name:        "defaults",
+			wantUseOCR:  false,
+			wantLabels:  []any{"header", "header_image", "footer", "footer_image", "number", "footnote", "aside_text"},
+			wantPenalty: 1,
+		},
+		{
+			name: "configured",
+			overrides: map[string]string{
+				"paddleocr_vl_use_ocr_for_image_block": "true",
+				"paddleocr_vl_markdown_ignore_labels":  "footnote,aside_text",
+				"paddleocr_vl_repetition_penalty":      "1.1",
+			},
+			wantUseOCR:  true,
+			wantLabels:  []any{"footnote", "aside_text"},
+			wantPenalty: 1.1,
+		},
+		{
+			name: "cleared labels",
+			overrides: map[string]string{
+				"paddleocr_vl_markdown_ignore_labels": "",
+			},
+			wantUseOCR:  false,
+			wantLabels:  []any{},
+			wantPenalty: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payloads := make(chan map[string]any, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Errorf("decode payload: %v", err)
+				}
+				payloads <- payload
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"errorCode":0,"result":{"layoutParsingResults":[]}}`)
+			}))
+			defer server.Close()
+
+			overrides := map[string]string{"paddleocr_vl_endpoint": server.URL}
+			for k, v := range tc.overrides {
+				overrides[k] = v
+			}
+			reader := NewPaddleOCRVLReader(overrides)
+			if _, _, _, err := reader.callLayoutParsing(
+				context.Background(),
+				&types.ReadRequest{FileName: "test.pdf", FileType: "pdf"},
+				[]byte("test"),
+			); err != nil {
+				t.Fatalf("callLayoutParsing: %v", err)
+			}
+			payload := <-payloads
+			if got, ok := payload["useOcrForImageBlock"].(bool); !ok || got != tc.wantUseOCR {
+				t.Fatalf("useOcrForImageBlock = %v, want %v", payload["useOcrForImageBlock"], tc.wantUseOCR)
+			}
+			if !reflect.DeepEqual(payload["markdownIgnoreLabels"], tc.wantLabels) {
+				t.Fatalf("markdownIgnoreLabels = %#v, want %#v", payload["markdownIgnoreLabels"], tc.wantLabels)
+			}
+			if got, ok := payload["repetitionPenalty"].(float64); !ok || got != tc.wantPenalty {
+				t.Fatalf("repetitionPenalty = %v, want %v", payload["repetitionPenalty"], tc.wantPenalty)
 			}
 		})
 	}

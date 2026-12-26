@@ -376,7 +376,23 @@
             <div class="form-toggles">
               <t-checkbox v-model="config.paddleocr_vl_use_seal_recognition">{{ $t('settings.parser.sealRecognition') }}</t-checkbox>
               <t-checkbox v-model="config.paddleocr_vl_use_chart_recognition">{{ $t('settings.parser.chartRecognition') }}</t-checkbox>
+              <t-checkbox v-model="config.paddleocr_vl_use_ocr_for_image_block">{{ $t('settings.parser.useOcrForImageBlock') }}</t-checkbox>
             </div>
+            <p class="form-desc">{{ $t('settings.parser.useOcrForImageBlockHint') }}</p>
+          </div>
+          <div class="form-item">
+            <label class="form-label">{{ $t('settings.parser.markdownIgnoreLabels') }}</label>
+            <t-input
+              v-model="config.paddleocr_vl_markdown_ignore_labels"
+              :placeholder="$t('settings.parser.markdownIgnoreLabelsPlaceholder')"
+              clearable
+            />
+            <p class="form-desc">{{ $t('settings.parser.markdownIgnoreLabelsHint') }}</p>
+          </div>
+          <div class="form-item">
+            <label class="form-label">{{ $t('settings.parser.repetitionPenalty') }}</label>
+            <t-input v-model.number="config.paddleocr_vl_repetition_penalty" type="number" :min="0" step="0.05" />
+            <p class="form-desc">{{ $t('settings.parser.repetitionPenaltyHint') }}</p>
           </div>
         </section>
 
@@ -473,6 +489,9 @@ const DEFAULT_PARSER_CONFIG: ParserEngineConfig = {
   paddleocr_vl_endpoint: '',
   paddleocr_vl_use_seal_recognition: true,
   paddleocr_vl_use_chart_recognition: false,
+  paddleocr_vl_use_ocr_for_image_block: false,
+  paddleocr_vl_markdown_ignore_labels: 'header,header_image,footer,footer_image,number,footnote,aside_text',
+  paddleocr_vl_repetition_penalty: 1,
   paddleocr_vl_cloud_token: '',
   paddleocr_vl_cloud_model: 'PaddleOCR-VL-1.6',
   paddleocr_vl_cloud_use_seal_recognition: true,
@@ -615,6 +634,9 @@ async function loadConfig() {
       paddleocr_vl_endpoint: data?.paddleocr_vl_endpoint ?? DEFAULT_PARSER_CONFIG.paddleocr_vl_endpoint ?? '',
       paddleocr_vl_use_seal_recognition: data?.paddleocr_vl_use_seal_recognition ?? DEFAULT_PARSER_CONFIG.paddleocr_vl_use_seal_recognition ?? true,
       paddleocr_vl_use_chart_recognition: data?.paddleocr_vl_use_chart_recognition ?? DEFAULT_PARSER_CONFIG.paddleocr_vl_use_chart_recognition ?? false,
+      paddleocr_vl_use_ocr_for_image_block: data?.paddleocr_vl_use_ocr_for_image_block ?? DEFAULT_PARSER_CONFIG.paddleocr_vl_use_ocr_for_image_block ?? false,
+      paddleocr_vl_markdown_ignore_labels: data?.paddleocr_vl_markdown_ignore_labels ?? DEFAULT_PARSER_CONFIG.paddleocr_vl_markdown_ignore_labels ?? '',
+      paddleocr_vl_repetition_penalty: data?.paddleocr_vl_repetition_penalty ?? DEFAULT_PARSER_CONFIG.paddleocr_vl_repetition_penalty ?? 1,
       paddleocr_vl_cloud_token: data?.paddleocr_vl_cloud_token ?? DEFAULT_PARSER_CONFIG.paddleocr_vl_cloud_token ?? '',
       paddleocr_vl_cloud_model: data?.paddleocr_vl_cloud_model ?? DEFAULT_PARSER_CONFIG.paddleocr_vl_cloud_model ?? 'PaddleOCR-VL-1.6',
       paddleocr_vl_cloud_use_seal_recognition: data?.paddleocr_vl_cloud_use_seal_recognition ?? DEFAULT_PARSER_CONFIG.paddleocr_vl_cloud_use_seal_recognition ?? true,
@@ -657,6 +679,12 @@ function buildConfigPayload(): ParserEngineConfig {
     paddleocr_vl_endpoint: config.value.paddleocr_vl_endpoint?.trim() ?? '',
     paddleocr_vl_use_seal_recognition: config.value.paddleocr_vl_use_seal_recognition,
     paddleocr_vl_use_chart_recognition: config.value.paddleocr_vl_use_chart_recognition,
+    paddleocr_vl_use_ocr_for_image_block: config.value.paddleocr_vl_use_ocr_for_image_block,
+    paddleocr_vl_markdown_ignore_labels: config.value.paddleocr_vl_markdown_ignore_labels?.trim() ?? '',
+    paddleocr_vl_repetition_penalty: Number.isFinite(Number(config.value.paddleocr_vl_repetition_penalty)) &&
+      Number(config.value.paddleocr_vl_repetition_penalty) > 0
+      ? Number(config.value.paddleocr_vl_repetition_penalty)
+      : null,
     paddleocr_vl_cloud_token: config.value.paddleocr_vl_cloud_token?.trim() ?? '',
     paddleocr_vl_cloud_model: config.value.paddleocr_vl_cloud_model?.trim() ?? '',
     paddleocr_vl_cloud_use_seal_recognition: config.value.paddleocr_vl_cloud_use_seal_recognition,

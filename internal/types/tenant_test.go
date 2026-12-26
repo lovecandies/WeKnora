@@ -55,3 +55,24 @@ func TestParserEngineConfigToOverridesMapResolvesMinerUParseMethod(t *testing.T)
 	legacy := (&ParserEngineConfig{MinerUEnableOCR: &falseValue}).ToOverridesMap()
 	assert.Equal(t, MinerUParseMethodText, legacy["mineru_parse_method"])
 }
+
+func TestParserEngineConfigToOverridesMapPaddleOCRSettings(t *testing.T) {
+	useOCR := true
+	labels := "header,footnote,aside_text"
+	penalty := 1.1
+	overrides := (&ParserEngineConfig{
+		PaddleOCRVLUseOCRForImageBlock:  &useOCR,
+		PaddleOCRVLMarkdownIgnoreLabels: &labels,
+		PaddleOCRVLRepetitionPenalty:    &penalty,
+	}).ToOverridesMap()
+
+	assert.Equal(t, "true", overrides["paddleocr_vl_use_ocr_for_image_block"])
+	assert.Equal(t, labels, overrides["paddleocr_vl_markdown_ignore_labels"])
+	assert.Equal(t, "1.1", overrides["paddleocr_vl_repetition_penalty"])
+	assert.NotContains(t, (&ParserEngineConfig{}).ToOverridesMap(), "paddleocr_vl_markdown_ignore_labels")
+
+	emptyLabels := ""
+	cleared := (&ParserEngineConfig{PaddleOCRVLMarkdownIgnoreLabels: &emptyLabels}).ToOverridesMap()
+	assert.Contains(t, cleared, "paddleocr_vl_markdown_ignore_labels")
+	assert.Equal(t, "", cleared["paddleocr_vl_markdown_ignore_labels"])
+}
