@@ -63,7 +63,7 @@ test('whole-KB selection retains its original immediate behavior', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(h.request())), { knowledge_base_ids: ['kb'] });
 });
 
-for (const stage of ['kb', 'tags', 'capabilities', 'skills']) {
+for (const stage of ['agents', 'kb', 'tags', 'mcp', 'capabilities', 'skills']) {
   test(`invalidating a mention during ${stage} loading does not restart file search or loading`, async () => {
     let release!: (value?: unknown) => void;
     const pending = new Promise(resolve => { release = resolve; });
@@ -79,13 +79,19 @@ for (const stage of ['kb', 'tags', 'capabilities', 'skills']) {
       mentionGroupCounts: ref({}), mentionOffset: ref(0), mentionItems: ref([]),
       mentionHasMore: ref(false), mentionActiveIndex: ref(0), mentionAllowedKbIds: ref(null),
       mentionBrowserKbs: ref([]), sharedAgentKbList: ref([]), sharedAgentOrgName: ref(''),
-      settingsStore: {}, selectedAgentId: ref('agent'), knowledgeBases: ref([{ id: 'kb', name: 'Library' }]),
+      settingsStore: { isAgentStreamMode: true }, selectedAgentId: ref('agent'), knowledgeBases: ref([{ id: 'kb', name: 'Library' }]),
       orgStore: { sharedKnowledgeBases: [] }, hasAgentConfig: ref(false),
       agentKBSelectionMode: ref('all'), agentAllowedTools: ref([]), agentSupportedFileTypes: ref([]),
       toolsConsumeFiles: () => true,
+      waitForAgentsLoad: () => pause('agents', undefined),
       chatResources: { fetchKnowledgeBaseById: () => pause('kb', { knowledge_count: 1 }) },
       listKnowledgeTags: () => pause('tags', { data: [] }),
-      agentMCPSelectionMode: ref('none'), agentSkillsSelectionMode: ref('all'),
+      agentMCPSelectionMode: ref(stage === 'mcp' ? 'all' : 'none'),
+      mcpServices: ref([{ id: 'mcp-1', name: 'Search' }]),
+      loadMCPServices: () => pause('mcp', undefined),
+      isMCPAllowedByAgent: () => true,
+      toMCPMentionItem: (service: any) => ({ id: service.id, name: service.name, type: 'mcp' }),
+      agentSkillsSelectionMode: ref('all'),
       deploymentCapabilities: { ensureLoaded: () => pause('capabilities', undefined), isSupported: () => true },
       editorResources: { ensureSkills: () => pause('skills', undefined), skills: [] },
       hostSkillsOnly: () => true, mentionSkillTargetId: () => 'host', currentAgentConfig: ref({}), currentAgentScope: ref({}),
@@ -105,3 +111,57 @@ for (const stage of ['kb', 'tags', 'capabilities', 'skills']) {
     assert.equal(loading.value, false);
   });
 }
+
+test('MCP mention group waits for agent config and service list before rendering', async () => {
+  let releaseAgent!: (value?: unknown) => void;
+  let releaseMcp!: (value?: unknown) => void;
+  const agentPending = new Promise(resolve => { releaseAgent = resolve; });
+  const mcpPending = new Promise(resolve => { releaseMcp = resolve; });
+  const agentMCPSelectionMode = ref('none');
+  const mcpServices = ref<Array<{ id: string; name: string }>>([]);
+  const mentionItems = ref<any[]>([]);
+  let mcpLoads = 0;
+  const globals = {
+    ref, console: { log() {}, error() {} }, mentionLoading: ref(false),
+    mentionGroupCounts: ref({}), mentionOffset: ref(0), mentionItems,
+    mentionHasMore: ref(false), mentionActiveIndex: ref(0), mentionAllowedKbIds: ref(null),
+    mentionBrowserKbs: ref([]), sharedAgentKbList: ref([]), sharedAgentOrgName: ref(''),
+    settingsStore: { isAgentStreamMode: true }, selectedAgentId: ref('agent'), knowledgeBases: ref([]),
+    orgStore: { sharedKnowledgeBases: [] }, hasAgentConfig: ref(false),
+    agentKBSelectionMode: ref('all'), agentAllowedTools: ref([]), agentSupportedFileTypes: ref([]),
+    toolsConsumeFiles: () => true,
+    waitForAgentsLoad: async () => {
+      await agentPending;
+      agentMCPSelectionMode.value = 'all';
+    },
+    chatResources: { fetchKnowledgeBaseById: async () => null },
+    listKnowledgeTags: async () => ({ data: [] }),
+    agentMCPSelectionMode, agentSkillsSelectionMode: ref('none'),
+    mcpServices,
+    loadMCPServices: async () => {
+      mcpLoads++;
+      await mcpPending;
+      mcpServices.value = [{ id: 'mcp-1', name: 'Search' }];
+    },
+    isMCPAllowedByAgent: () => true,
+    toMCPMentionItem: (service: any) => ({ id: service.id, name: service.name, type: 'mcp' }),
+    deploymentCapabilities: { ensureLoaded: async () => undefined, isSupported: () => true },
+    editorResources: { ensureSkills: async () => undefined, skills: [] },
+    hostSkillsOnly: () => true, mentionSkillTargetId: () => 'host',
+    currentAgentConfig: ref({}), currentAgentScope: ref({}),
+    searchKnowledge: async () => ({ data: [] }), MENTION_PAGE_SIZE: 20,
+  };
+  const loader = source.slice(source.indexOf('const loadMentionItems ='), source.indexOf('const loadMoreMentionItems ='));
+  const h = runInNewContext(ts.transpile(`let mentionLoadSeq = 0, lastMentionQuery = '';\n${loader}\n({load: loadMentionItems, invalidate: () => ++mentionLoadSeq})`), globals);
+  const request = h.load('');
+  await Promise.resolve();
+  assert.equal(mentionItems.value.length, 0);
+  assert.equal(mcpLoads, 0);
+  releaseAgent();
+  for (let turn = 0; turn < 20 && mcpLoads === 0; turn++) await Promise.resolve();
+  assert.equal(mcpLoads, 1);
+  assert.equal(mentionItems.value.length, 0);
+  releaseMcp();
+  await request;
+  assert.deepEqual(Array.from(mentionItems.value, (item: any) => item.id), ['mcp-1']);
+});

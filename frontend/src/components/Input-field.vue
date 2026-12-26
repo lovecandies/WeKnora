@@ -981,24 +981,44 @@ const agentScopeKey = (scope?: { agentId: string; sourceTenantId: string | numbe
 // Guards against a slow response for a previously selected agent overwriting
 // the list with another workspace's services after the user switched away.
 let mcpServicesRequestKey = '';
+let mcpServicesRequestSeq = 0;
+let mcpServicesLoadedKey: string | null = null;
+let mcpServicesLoadPromise: Promise<void> | null = null;
 
-const loadMCPServices = async () => {
+const loadMCPServices = (force = false): Promise<void> => {
   const scope = currentAgentScope.value;
   const requestKey = agentScopeKey(scope);
-  mcpServicesRequestKey = requestKey;
-  try {
-    const list = await listMCPServices(scope);
-    if (mcpServicesRequestKey !== requestKey) return;
-    mcpServices.value = list;
-  } catch (error) {
-    console.error('Failed to load MCP services:', error);
-    if (mcpServicesRequestKey !== requestKey) return;
-    mcpServices.value = [];
+  if (!force && mcpServicesLoadedKey === requestKey) {
+    return Promise.resolve();
   }
+  if (!force && mcpServicesLoadPromise && mcpServicesRequestKey === requestKey) {
+    return mcpServicesLoadPromise;
+  }
+  const seq = ++mcpServicesRequestSeq;
+  mcpServicesRequestKey = requestKey;
+  mcpServicesLoadedKey = null;
+  const request = (async () => {
+    try {
+      const list = await listMCPServices(scope);
+      if (seq !== mcpServicesRequestSeq) return;
+      mcpServices.value = list;
+      mcpServicesLoadedKey = requestKey;
+    } catch (error) {
+      console.error('Failed to load MCP services:', error);
+      if (seq !== mcpServicesRequestSeq) return;
+      mcpServices.value = [];
+    } finally {
+      if (seq === mcpServicesRequestSeq) {
+        mcpServicesLoadPromise = null;
+      }
+    }
+  })();
+  mcpServicesLoadPromise = request;
+  return request;
 };
 
 watch(currentAgentScope, () => {
-  void loadMCPServices();
+  void loadMCPServices(true);
 });
 
 watch(selectedFileIds, () => {
@@ -1070,15 +1090,24 @@ const syncSelectedAgentModeFromConfig = () => {
 };
 
 // 加载智能体列表（我的 + 共享，供选中态与就绪检查用）
-const loadAgents = async (force = false) => {
-  try {
-    await chatResources.ensureAgents(force);
-    ensureSelectedAgentNotDisabled();
-    syncSelectedAgentModeFromConfig();
-  } catch (error) {
-    console.error('Failed to load agents:', error);
-  }
+let agentsLoadPromise: Promise<void> | null = null;
+const loadAgents = (force = false): Promise<void> => {
+  const request = (async () => {
+    try {
+      await chatResources.ensureAgents(force);
+      ensureSelectedAgentNotDisabled();
+      syncSelectedAgentModeFromConfig();
+    } catch (error) {
+      console.error('Failed to load agents:', error);
+    }
+  })();
+  agentsLoadPromise = request;
+  return request;
 };
+
+// The @ picker may open while the mount-time agent refresh is still in flight.
+// Reuse that request instead of issuing another fetch on every mention open.
+const waitForAgentsLoad = () => agentsLoadPromise ?? loadAgents();
 
 // 会话恢复会按 last_request_state 覆盖 isAgentEnabled，可能把它改回编辑前的旧值；
 // 选中智能体变化时也要重新对齐。挂载后的首次同步由 loadAgents 完成，这里兜住
@@ -1513,6 +1542,12 @@ const loadMentionItems = async (q: string, resetIndex = true, append = false) =>
   let mcpItems: MentionItem[] = [];
   let skillItems: MentionItem[] = [];
   if (!append) {
+    // Agent config also loads asynchronously on mount. Wait for it before
+    // reading the selected agent's KB/MCP/skill modes for the @ picker.
+    if (settingsStore.isAgentStreamMode) {
+      await waitForAgentsLoad();
+      if (isStale()) return;
+    }
     let availableKbs: any[];
     const sourceTenantId = settingsStore.selectedAgentSourceTenantId;
     const agentId = selectedAgentId.value;
@@ -1654,6 +1689,10 @@ const loadMentionItems = async (q: string, resetIndex = true, append = false) =>
 
     const mcpMode = agentMCPSelectionMode.value;
     if (mcpMode !== 'none') {
+      // The MCP list loads asynchronously on mount. Wait for it before building
+      // the @ picker, otherwise the group is missing when the user opens @ early.
+      await loadMCPServices();
+      if (isStale()) return;
       mcpItems = mcpServices.value
         .filter(service => isMCPAllowedByAgent(service))
         .filter(service => !q || service.name?.toLowerCase().includes(q.toLowerCase()) || (service.usage_instructions || service.description || '').toLowerCase().includes(q.toLowerCase()))
