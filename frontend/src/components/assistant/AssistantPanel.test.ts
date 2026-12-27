@@ -47,7 +47,7 @@ const flush = async () => {
 
 async function fixture(
   createSession: (data?: any) => Promise<any> = async () => ({ data: { id: 'new-session' } }),
-  workspaceConfig = { display_name: '', max_access_level: 'confirm' },
+  workspaceConfig = { display_name: '', max_access_level: 'confirm', max_iterations: 20 },
   api: Record<string, (...args: any[]) => Promise<any>> = {},
 ) {
   let workspaceRefreshes = 0
@@ -477,7 +477,7 @@ test('contextual actions expire when their page, conversation, workspace or acce
 })
 
 test('a run asks for the chosen access level, capped by the workspace ceiling', async () => {
-  const f = await fixture(undefined, { display_name: ' Kora ', max_access_level: 'confirm' })
+  const f = await fixture(undefined, { display_name: ' Kora ', max_access_level: 'confirm', max_iterations: 20 })
   try {
     assert.equal(f.assistant.displayName, 'Kora')
     f.assistant.setAccessLevel('auto_write')
@@ -485,7 +485,7 @@ test('a run asks for the chosen access level, capped by the workspace ceiling', 
     f.assistant.open({ query: 'Clean up the wiki' })
     await flush()
     assert.equal(f.sent[0].scope.assistantAccess, 'confirm')
-    f.assistant.setWorkspaceConfig({ display_name: '', max_access_level: 'auto_write' })
+    f.assistant.setWorkspaceConfig({ display_name: '', max_access_level: 'auto_write', max_iterations: 20 })
     assert.equal(f.assistant.effectiveAccessLevel, 'auto_write', 'raising the ceiling restores the choice')
   } finally { f.close() }
 })

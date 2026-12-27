@@ -556,6 +556,16 @@ func (s *sessionService) buildAgentConfig(
 		ParallelToolCalls: true,
 	}
 	applyRequestReasoningEffort(req.ReasoningEffort, &agentConfig.Thinking, &agentConfig.ReasoningEffort)
+	// The built-in assistant is a long-running ReAct loop over the whole
+	// operation catalog. Its YAML default is unlimited; the workspace setting
+	// gives members a finite safety cap that a single turn cannot override.
+	if types.GrantsOperationCatalog(customAgent) {
+		assistantConfig := types.AssistantConfig{}
+		if tenantInfo != nil && tenantInfo.AssistantConfig != nil {
+			assistantConfig = *tenantInfo.AssistantConfig
+		}
+		agentConfig.MaxIterations = assistantConfig.EffectiveMaxIterations()
+	}
 	// An unset mode registers no MCP tools (registerMCPTools treats "" as
 	// "none"), and the share scope and agent UI present it as none too. Keep
 	// this guard as defense in depth: a shared run must never hand receivers
