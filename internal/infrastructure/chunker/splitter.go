@@ -122,16 +122,30 @@ func DefaultConfig() SplitterConfig {
 // blank line, and the previous unbounded [^\]]* / [^)]+ let a stray '[' left
 // behind by OCR swallow whole paragraphs as one "protected" atomic span,
 // defeating chunking entirely.
-var protectedPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?s)\$\$.*?\$\$`), // LaTeX block math
+//
+// Inline spans (images, links, inline code) remain protected for boundary
+// detection, but they are not split units unless they contain a configured
+// separator: making them atomic units would allow mergeUnits to flush in the
+// middle of a sentence around them.
+type protectedPattern struct {
+	re     *regexp.Regexp
+	inline bool
+}
+
+var protectedPatterns = []protectedPattern{
+	{re: regexp.MustCompile(`(?s)\$\$.*?\$\$`)}, // LaTeX block math
 	// Markdown images / links: single line, bounded so a stray OCR '['
 	// cannot swallow a paragraph (CommonMark forbids blank-line spans).
-	regexp.MustCompile(`!\[[^\]\n]{0,200}\]\([^)\n]{1,500}\)`),
-	regexp.MustCompile(`\[[^\]\n]{1,200}\]\([^)\n]{1,500}\)`),
-	regexp.MustCompile("(?m)[ ]*(?:\\|[^|\\n]*)+\\|[\\r\\n]+\\s*(?:\\|\\s*:?-{3,}:?\\s*)+\\|[\\r\\n]+"), // Table header+separator
-	regexp.MustCompile("(?m)[ ]*(?:\\|[^|\\n]*)+\\|[\\r\\n]+"),                                          // Table rows
-	regexp.MustCompile("(?s)```(?:\\w+)?[\\r\\n].*?```"),                                                // Fenced code blocks
-	regexp.MustCompile("`[^`\\r\\n]+`"),                                                                 // Markdown inline code
+	{re: regexp.MustCompile(`!\[[^\]\n]{0,200}\]\([^)\n]{1,500}\)`), inline: true},
+	{re: regexp.MustCompile(`\[[^\]\n]{1,200}\]\([^)\n]{1,500}\)`), inline: true},
+	// Table header+separator
+	{re: regexp.MustCompile("(?m)[ ]*(?:\\|[^|\\n]*)+\\|[\\r\\n]+\\s*(?:\\|\\s*:?-{3,}:?\\s*)+\\|[\\r\\n]+")},
+	// Table rows
+	{re: regexp.MustCompile("(?m)[ ]*(?:\\|[^|\\n]*)+\\|[\\r\\n]+")},
+	// Fenced code blocks
+	{re: regexp.MustCompile("(?s)```(?:\\w+)?[\\r\\n].*?```")},
+	// Markdown inline code
+	{re: regexp.MustCompile("`[^`\\r\\n]+`"), inline: true},
 }
 
 type span struct {
@@ -169,20 +183,55 @@ func protectedSpansRune(text string, byteSpans []span) []span {
 
 // protectedSpans finds all non-overlapping protected regions in text.
 func protectedSpans(text string) []span {
+	spans, _ := protectedSpansWithKind(text)
+	return spans
+}
+
+// unitProtectedSpans returns the protected regions that must become atomic
+// split units: every block-level region (display math, table rows, fenced
+// code), and an inline region only when it contains one of the separators
+// (the separator split would otherwise cut through it). The regions are the
+// ones protectedSpans returns, so the pairing of `$$` and code fences is
+// exactly the same; only the inline ones are left inside their paragraph.
+func unitProtectedSpans(text string, separators []string) []span {
+	spans, inline := protectedSpansWithKind(text)
+	out := make([]span, 0, len(spans))
+	for i, sp := range spans {
+		if inline[i] {
+			keep := false
+			for _, sep := range separators {
+				if sep != "" && strings.Contains(text[sp.start:sp.end], sep) {
+					keep = true
+					break
+				}
+			}
+			if !keep {
+				continue
+			}
+		}
+		out = append(out, sp)
+	}
+	return out
+}
+
+// protectedSpansWithKind is protectedSpans plus, for every region, whether
+// it came from an inline pattern.
+func protectedSpansWithKind(text string) ([]span, []bool) {
 	type match struct {
 		start, end int
+		inline     bool
 	}
 	var all []match
 	for _, pat := range protectedPatterns {
-		locs := pat.FindAllStringIndex(text, -1)
+		locs := pat.re.FindAllStringIndex(text, -1)
 		for _, loc := range locs {
 			if loc[1]-loc[0] > 0 {
-				all = append(all, match{loc[0], loc[1]})
+				all = append(all, match{loc[0], loc[1], pat.inline})
 			}
 		}
 	}
 	if len(all) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	// Matches are grouped by pattern, not document position. Avoid quadratic
@@ -196,20 +245,25 @@ func protectedSpans(text string) []span {
 
 	// Remove overlaps
 	var result []span
+	var inline []bool
 	lastEnd := 0
 	for _, m := range all {
 		if m.start >= lastEnd {
 			result = append(result, span{m.start, m.end})
+			inline = append(inline, m.inline)
 			lastEnd = m.end
 		}
 	}
-	return result
+	return result, inline
 }
 
 // splitUnit is a piece of text with its original position.
 type splitUnit struct {
 	text       string
 	start, end int
+	// protected marks a unit that is a protected region (or a forced piece
+	// of an oversize one). The overlap never starts inside such a unit.
+	protected bool
 }
 
 // splitBySeparators splits text by separators in priority order, recursively
@@ -300,8 +354,9 @@ func SplitText(text string, cfg SplitterConfig) []Chunk {
 		chunkSize = tokenBudget
 	}
 
-	// Step 1: Find protected spans
-	protected := protectedSpans(text)
+	// Step 1: Find protected spans. Inline ones (links, inline code) stay
+	// inside their paragraph, see unitProtectedSpans.
+	protected := unitProtectedSpans(text, separators)
 
 	// Step 2: Split non-protected regions by separators, keep protected as atomic units.
 	// chunkSize is forwarded so splitBySeparators can recursively apply lower-priority
@@ -315,7 +370,9 @@ func SplitText(text string, cfg SplitterConfig) []Chunk {
 	return mergeUnits(units, chunkSize, chunkOverlap)
 }
 
-// buildUnitsWithProtection splits text into units, preserving protected spans as atomic.
+// buildUnitsWithProtection splits text into units, preserving block-level protected spans as atomic.
+// Inline protected spans remain inside their paragraph unless they contain a separator
+// (see unitProtectedSpans), so mergeUnits does not flush mid-sentence around them.
 // Start/End positions in the returned units are rune offsets (not byte offsets),
 // because downstream merge logic indexes content via []rune slicing.
 // If a protected span exceeds maxProtectedSize, it will be forcibly split to prevent
@@ -371,18 +428,20 @@ func buildUnitsWithProtection(text string, protected []span, separators []string
 				chunkText := string(runes[offset:chunkEnd])
 				chunkLen := chunkEnd - offset
 				units = append(units, splitUnit{
-					text:  chunkText,
-					start: runePos + offset,
-					end:   runePos + offset + chunkLen,
+					text:      chunkText,
+					start:     runePos + offset,
+					end:       runePos + offset + chunkLen,
+					protected: true,
 				})
 				offset = chunkEnd
 			}
 		} else {
 			// Normal case: keep protected content as a single unit
 			units = append(units, splitUnit{
-				text:  protText,
-				start: runePos,
-				end:   runePos + protRuneLen,
+				text:      protText,
+				start:     runePos,
+				end:       runePos + protRuneLen,
+				protected: true,
 			})
 		}
 		runePos += protRuneLen
@@ -669,7 +728,8 @@ func computeOverlap(current []splitUnit, chunkOverlap, chunkSize, nextLen int) (
 
 // semanticOverlapWindow returns at most maxLen source-backed runes from the
 // tail of current. It may slice inside the first retained splitUnit so a
-// semantic boundary inside a large paragraph remains discoverable. Synthetic
+// semantic boundary inside a large paragraph remains discoverable; it never
+// slices a protected unit (code listing, display math, table row). Synthetic
 // zero-width units (for example repeated table headers) form a hard barrier:
 // crossing them would break the Start/End-to-Content source invariant.
 func semanticOverlapWindow(current []splitUnit, maxLen int) []splitUnit {
@@ -695,6 +755,17 @@ func semanticOverlapWindow(current []splitUnit, maxLen int) []splitUnit {
 			reversed = append(reversed, u)
 			remaining -= uLen
 			continue
+		}
+
+		// A protected block is atomic here too. A suffix of a fenced code
+		// listing or of a display formula is no text of its own: it would
+		// open the next chunk with code and a closing fence (or with half
+		// a formula and a closing `$$`) that has no opening. The boundary
+		// search below cannot see that, because it looks for protected
+		// regions in the window only, where the opening is cut away. So
+		// the window ends before a protected block that does not fit whole.
+		if u.protected {
+			break
 		}
 
 		runes := []rune(u.text)
