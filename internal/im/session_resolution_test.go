@@ -51,13 +51,18 @@ func newResolutionService(t *testing.T) *Service {
 	return &Service{db: db, sessionService: &resolutionSessionService{db: db}}
 }
 
-func resolveTestMessage(t *testing.T, s *Service, user, thread, agent, mode string) *ChannelSession {
+func resolveTestMessageInChat(t *testing.T, s *Service, platform Platform, user, chat, thread, agent, mode string) *ChannelSession {
 	t.Helper()
 	cs, err := s.resolveSession(context.Background(), &IncomingMessage{
-		Platform: PlatformFeishu, UserID: user, ChatID: "group", ThreadID: thread, Content: "hello",
+		Platform: platform, UserID: user, ChatID: chat, ThreadID: thread, Content: "hello",
 	}, 1, agent, "channel", mode)
 	require.NoError(t, err)
 	return cs
+}
+
+func resolveTestMessage(t *testing.T, s *Service, user, thread, agent, mode string) *ChannelSession {
+	t.Helper()
+	return resolveTestMessageInChat(t, s, PlatformFeishu, user, "group", thread, agent, mode)
 }
 
 func TestSessionResolutionSeparatesThreadsForTheSameUser(t *testing.T) {
@@ -67,6 +72,35 @@ func TestSessionResolutionSeparatesThreadsForTheSameUser(t *testing.T) {
 	require.NotEqual(t, first.SessionID, second.SessionID)
 	require.Equal(t, first.SessionID, resolveTestMessage(t, s, "alice", "topic-1", "agent", "thread").SessionID)
 	require.Equal(t, first.SessionID, resolveTestMessage(t, s, "bob", "topic-1", "agent", "thread").SessionID)
+}
+
+func TestSessionResolutionSharesChatForDifferentUsers(t *testing.T) {
+	s := newResolutionService(t)
+	first := resolveTestMessageInChat(t, s, PlatformFeishu, "alice", "group-1", "", "agent", "chat")
+	second := resolveTestMessageInChat(t, s, PlatformFeishu, "bob", "group-1", "", "agent", "chat")
+	require.Equal(t, first.SessionID, second.SessionID)
+	require.Empty(t, first.UserID)
+
+	otherChat := resolveTestMessageInChat(t, s, PlatformFeishu, "alice", "group-2", "", "agent", "chat")
+	require.NotEqual(t, first.SessionID, otherChat.SessionID)
+
+	// Without a chat ID, chat mode must not merge unrelated direct messages.
+	dmAlice := resolveTestMessageInChat(t, s, PlatformFeishu, "alice", "", "", "agent", "chat")
+	dmBob := resolveTestMessageInChat(t, s, PlatformFeishu, "bob", "", "", "agent", "chat")
+	require.NotEqual(t, dmAlice.SessionID, dmBob.SessionID)
+	require.Equal(t, dmAlice.SessionID,
+		resolveTestMessageInChat(t, s, PlatformFeishu, "alice", "", "", "agent", "chat").SessionID)
+}
+
+func TestSessionResolutionKeepsChatModeSeparate(t *testing.T) {
+	s := newResolutionService(t)
+	chat := resolveTestMessage(t, s, "alice", "topic", "agent", "chat")
+	user := resolveTestMessage(t, s, "alice", "topic", "agent", "user")
+	thread := resolveTestMessage(t, s, "alice", "topic", "agent", "thread")
+	require.NotEqual(t, chat.SessionID, user.SessionID)
+	require.NotEqual(t, chat.SessionID, thread.SessionID)
+	require.NotEqual(t, user.SessionID, thread.SessionID)
+	require.Equal(t, chat.SessionID, resolveTestMessage(t, s, "bob", "other-topic", "agent", "chat").SessionID)
 }
 
 func TestSessionResolutionKeepsModesSeparate(t *testing.T) {
@@ -88,7 +122,7 @@ func TestSessionResolutionKeepsModesSeparate(t *testing.T) {
 }
 
 func TestSessionResolutionIsolatesAgents(t *testing.T) {
-	for _, mode := range []string{"user", "thread"} {
+	for _, mode := range []string{"user", "thread", "chat"} {
 		t.Run(mode, func(t *testing.T) {
 			s := newResolutionService(t)
 			first := resolveTestMessage(t, s, "alice", "topic", "agent-1", mode)
@@ -99,7 +133,7 @@ func TestSessionResolutionIsolatesAgents(t *testing.T) {
 }
 
 func TestSessionResolutionRecoversConcurrentCreation(t *testing.T) {
-	for _, mode := range []string{"user", "thread"} {
+	for _, mode := range []string{"user", "thread", "chat"} {
 		t.Run(mode, func(t *testing.T) {
 			s := newResolutionService(t)
 			wantLive := int64(1)

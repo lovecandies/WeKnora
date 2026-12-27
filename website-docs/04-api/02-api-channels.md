@@ -18,7 +18,7 @@ curl -X POST $BASE/api/v1/im/callback/ch-1 -H 'Content-Type: application/json' -
 
 API key：`manage_channels`/full。IM 渠道携带外部 bot 凭证：列表 Viewer+，变更/开关/扫码登录 Admin+。
 
-飞书/Lark credentials.api_base_url 同时影响 HTTP API 和 WebSocket bootstrap；云之家支持 session_mode=thread。配置示例及网络要求见[IM 集成](../03-features/12-im-integration.md)。IM/Embed 的记忆偏好来自绑定 Agent 的 config.memory_enabled，当前渠道接口没有单独的 memory_enabled 参数。
+飞书/Lark credentials.api_base_url 同时影响 HTTP API 和 WebSocket bootstrap；云之家支持 session_mode=thread，企业微信/钉钉支持 session_mode=chat 按会话窗口共享上下文。配置示例及网络要求见[IM 集成](../03-features/12-im-integration.md)。IM/Embed 的记忆偏好来自绑定 Agent 的 config.memory_enabled，当前渠道接口没有单独的 memory_enabled 参数。
 
 ### POST /api/v1/agents/:id/im-channels
 
@@ -31,7 +31,7 @@ API key：`manage_channels`/full。IM 渠道携带外部 bot 凭证：列表 Vie
 | `mode` | string | 否 | `websocket`（默认；mattermost/yunzhijia 默认 `webhook`）/`webhook`/`longpoll`（wechat 强制 longpoll） |
 | `output_mode` | string | 否 | `stream`（默认）/`full`（wechat 强制 full） |
 | `locale` | string | 否 | 回复语言：`zh-CN`/`en-US`/`ja-JP`/`ko-KR`/`ru-RU`；空（默认）使用部署默认语言（`WEKNORA_LANGUAGE`，未设置为 `zh-CN`）；其他值 400 |
-| `session_mode` | string | 否 | `user`（默认）/`thread` |
+| `session_mode` | string | 否 | `user`（默认）/`thread`/`chat`（按会话窗口共享上下文；无 chat_id 时回退 user） |
 | `knowledge_base_id` | string | 否 | 附件额外入库的 KB，须属于本空间，否则 400 |
 | `credentials` | object | 否 | 平台凭证 |
 | `enabled` | bool | 否 | 默认 true |

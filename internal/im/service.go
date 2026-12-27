@@ -2259,6 +2259,8 @@ func (s *Service) resolveSession(ctx context.Context, msg *IncomingMessage, tena
 	switch SessionMode(sessionMode) {
 	case SessionModeThread:
 		return s.resolveThreadSession(ctx, msg, tenantID, agentID, imChannelID)
+	case SessionModeChat:
+		return s.resolveChatSession(ctx, msg, tenantID, agentID, imChannelID)
 	default: // SessionModeUser
 		return s.resolveUserSession(ctx, msg, tenantID, agentID, imChannelID)
 	}
@@ -2299,6 +2301,19 @@ func buildThreadSessionTitle(msg *IncomingMessage) string {
 	b.WriteString("thread ")
 	b.WriteString(shortID(msg.ThreadID))
 	return b.String()
+}
+
+// buildChatSessionTitle produces a title for a chat-mode IM session. All users
+// in the chat share the session, so the user name is omitted and the chat ID
+// carries the distinguishing information.
+func buildChatSessionTitle(msg *IncomingMessage) string {
+	if msg.ChatID == "" {
+		return "chat"
+	}
+	if msg.ChatType == ChatTypeGroup {
+		return fmt.Sprintf("group %s", shortID(msg.ChatID))
+	}
+	return fmt.Sprintf("chat %s", shortID(msg.ChatID))
 }
 
 // shortID returns the last 8 characters of id, or id itself when shorter.
@@ -2462,6 +2477,71 @@ func (s *Service) resolveThreadSession(ctx context.Context, msg *IncomingMessage
 
 	logger.Infof(ctx, "[IM] Created new thread session: platform=%s thread=%s chat=%s -> session=%s",
 		msg.Platform, threadID, msg.ChatID, createdSession.ID)
+	return &cs, nil
+}
+
+// resolveChatSession finds or creates a ChannelSession keyed by (platform, chat_id, tenant_id, agent_id).
+// Chat-mode mappings store an empty user_id so every participant in the same
+// chat window resolves to the same session. Direct messages (empty ChatID) fall
+// back to user-mode resolution to avoid merging unrelated DMs into one session.
+func (s *Service) resolveChatSession(ctx context.Context, msg *IncomingMessage, tenantID uint64, agentID string, imChannelID string) (*ChannelSession, error) {
+	if msg.ChatID == "" {
+		logger.Warnf(ctx, "[IM] Chat mode but ChatID is empty (platform=%s user=%s), falling back to user session", msg.Platform, msg.UserID)
+		return s.resolveUserSession(ctx, msg, tenantID, agentID, imChannelID)
+	}
+
+	var cs ChannelSession
+	result := s.db.Where(
+		"platform = ? AND user_id = '' AND chat_id = ? AND tenant_id = ? AND agent_id = ? AND thread_id = '' AND deleted_at IS NULL",
+		string(msg.Platform), msg.ChatID, tenantID, agentID,
+	).First(&cs)
+
+	if result.Error == nil {
+		return &cs, nil
+	}
+
+	if result.Error != gorm.ErrRecordNotFound {
+		return nil, fmt.Errorf("query chat session: %w", result.Error)
+	}
+
+	title := imInitialSessionTitle(msg, buildChatSessionTitle)
+	newSession := &types.Session{
+		TenantID:    tenantID,
+		Title:       title,
+		Description: fmt.Sprintf("Chat-based session from %s IM", msg.Platform),
+	}
+
+	createdSession, err := s.sessionService.CreateSession(ctx, newSession)
+	if err != nil {
+		return nil, fmt.Errorf("create session: %w", err)
+	}
+
+	cs = ChannelSession{
+		Platform:    string(msg.Platform),
+		UserID:      "",
+		ChatID:      msg.ChatID,
+		SessionID:   createdSession.ID,
+		TenantID:    tenantID,
+		AgentID:     agentID,
+		IMChannelID: imChannelID,
+	}
+
+	if err := s.db.Create(&cs).Error; err != nil {
+		if delErr := s.db.Where("id = ?", createdSession.ID).Delete(createdSession).Error; delErr != nil {
+			logger.Warnf(ctx, "[IM] Failed to clean up orphaned session %s: %v", createdSession.ID, delErr)
+		}
+		var existing ChannelSession
+		if findErr := s.db.Where(
+			"platform = ? AND user_id = '' AND chat_id = ? AND tenant_id = ? AND agent_id = ? AND thread_id = '' AND deleted_at IS NULL",
+			string(msg.Platform), msg.ChatID, tenantID, agentID,
+		).First(&existing).Error; findErr != nil {
+			return nil, fmt.Errorf("create chat session: %w (lookup fallback: %v)", err, findErr)
+		}
+		return &existing, nil
+	}
+
+	logger.Infof(ctx, "[IM] Created new chat session: platform=%s chat=%s -> session=%s",
+		msg.Platform, msg.ChatID, createdSession.ID)
 	return &cs, nil
 }
 

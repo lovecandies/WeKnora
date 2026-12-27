@@ -16,6 +16,7 @@ func TestValidateSessionMode(t *testing.T) {
 	}{
 		{"user mode", "user", false},
 		{"thread mode", "thread", false},
+		{"chat mode", "chat", false},
 		{"empty defaults to user in BeforeCreate", "", false},
 		{"invalid mode", "invalid", true},
 		{"random string", "foo", true},
@@ -76,6 +77,7 @@ func TestIMChannelBeforeCreate_SessionModeDefault(t *testing.T) {
 		{"empty defaults to user", "", "user"},
 		{"user preserved", "user", "user"},
 		{"thread preserved", "thread", "thread"},
+		{"chat preserved", "chat", "chat"},
 	}
 
 	for _, tt := range tests {
@@ -122,6 +124,7 @@ func TestIMChannelBeforeSave_SessionModeValidation(t *testing.T) {
 		{"empty defaults to user", "", "user", false},
 		{"user preserved", "user", "user", false},
 		{"thread preserved", "thread", "thread", false},
+		{"chat preserved", "chat", "chat", false},
 		{"invalid rejected", "invalid", "", true},
 	}
 
@@ -154,6 +157,9 @@ func TestSessionModeConstants(t *testing.T) {
 	}
 	if SessionModeThread != "thread" {
 		t.Errorf("SessionModeThread = %q, want %q", SessionModeThread, "thread")
+	}
+	if SessionModeChat != "chat" {
+		t.Errorf("SessionModeChat = %q, want %q", SessionModeChat, "chat")
 	}
 }
 
