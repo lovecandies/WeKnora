@@ -1323,8 +1323,9 @@ func cloneRevisions(revisions map[string]string) map[string]string {
 }
 
 type renderResult struct {
-	Markdown     string
-	UnknownTypes []string
+	Markdown         string
+	UnknownTypes     []string
+	UnresolvedImages int
 }
 
 // unknownBlockTypes identifies a document whose Blocks payload contains types
@@ -1380,6 +1381,50 @@ func warnUnknownBlockTypes(ctx context.Context, document node, rendered renderRe
 	common.PipelineWarn(ctx, "DingTalkConnector", "unknown_block_types", unknown.fields())
 }
 
+type unresolvedImages struct {
+	NodeID string
+	Title  string
+	URL    string
+	Count  int
+}
+
+func collectUnresolvedImages(document node, rendered renderResult) (unresolvedImages, bool) {
+	if rendered.UnresolvedImages <= 0 {
+		return unresolvedImages{}, false
+	}
+	return unresolvedImages{
+		NodeID: document.ID,
+		Title:  document.title(),
+		URL:    strings.TrimSpace(document.URL),
+		Count:  rendered.UnresolvedImages,
+	}, true
+}
+
+func (u unresolvedImages) fields() map[string]interface{} {
+	return map[string]interface{}{
+		"node_id": u.NodeID,
+		"title":   u.Title,
+		"url":     u.URL,
+		"count":   u.Count,
+	}
+}
+
+// warnUnresolvedImages surfaces paragraph images whose source cannot be resolved
+// by the remote image pipeline (for example DingTalk-internal relative paths).
+// They are deliberately omitted from Markdown, but the loss must stay visible
+// in sync logs and metadata instead of disappearing silently.
+func warnUnresolvedImages(ctx context.Context, document node, rendered renderResult) {
+	unresolved, ok := collectUnresolvedImages(document, rendered)
+	if !ok {
+		return
+	}
+	logger.Warnf(ctx,
+		"[DingTalk] document %s (%s) has %d image(s) that could not be resolved; "+
+			"internal or unsupported image paths are not rendered",
+		unresolved.NodeID, unresolved.Title, unresolved.Count)
+	common.PipelineWarn(ctx, "DingTalkConnector", "image_unresolved", unresolved.fields())
+}
+
 // readDocument turns one supported wiki node into a FetchedItem. Native adoc
 // documents are rendered from their blocks, and uploaded files are transferred
 // byte-for-byte so WeKnora's own parsers can read them. folders is the source
@@ -1404,6 +1449,7 @@ func readDocument(
 		// both the request context and the node identity are known. Uploaded
 		// files take the default branch and have no rendering step to lose.
 		warnUnknownBlockTypes(ctx, document, rendered)
+		warnUnresolvedImages(ctx, document, rendered)
 		return fetchedDocument(sourceResourceID, workspaceID, document, rendered, folders), nil
 	default:
 		data, err := api.downloadDocument(ctx, document.ID)
@@ -1501,6 +1547,9 @@ func fetchedDocument(
 	metadata := documentMetadata(workspaceID, document)
 	if len(rendered.UnknownTypes) > 0 {
 		metadata["unknown_block_types"] = strings.Join(rendered.UnknownTypes, ",")
+	}
+	if rendered.UnresolvedImages > 0 {
+		metadata["image_unresolved"] = fmt.Sprintf("%d", rendered.UnresolvedImages)
 	}
 	return types.FetchedItem{
 		ExternalID:       document.ID,
