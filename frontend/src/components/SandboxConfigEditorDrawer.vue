@@ -1471,13 +1471,15 @@ async function loadTemplates(opts: {
   templatesError.value = ''
   try {
     // Cube/E2B: listing ensures the published CLI image when it is missing.
-    // Desktop is opt-in: XFCE images are much heavier, so they are created
-    // only when the admin clicks the desktop offer row.
+    // Silent status polls stay observational: sending ensure_standard on a
+    // poll would start a fresh build every cycle after the current template
+    // terminally fails (issue #7028). Only explicit loads — wizard entry and
+    // create/replace actions — may provision.
     const ensureFirstParty = isRemoteBackend.value
     const res = await querySandboxTemplates({
       config: collectPayload(),
       config_id: effectiveRecord.value?.id,
-      ensure_standard: opts.ensureStandard || (ensureFirstParty && !opts.replaceStandard && !opts.replaceDesktop && !opts.ensureDesktop),
+      ensure_standard: opts.ensureStandard || (!opts.silent && ensureFirstParty && !opts.replaceStandard && !opts.replaceDesktop && !opts.ensureDesktop),
       ensure_desktop: Boolean(opts.ensureDesktop),
       replace_standard: opts.replaceStandard,
       replace_desktop: opts.replaceDesktop,
@@ -1541,11 +1543,24 @@ function provisionedTemplateMessage(opts: {
   return t('settings.sandbox.standardTemplateProvisioning')
 }
 
+// After a failure the backend suppresses automatic ensure while a failed
+// first-party card is listed (issue #7028), so re-sending ensure_standard
+// would silently do nothing. When a failed card of this kind is on the list,
+// the create button rebuilds (replace) instead of asking for a suppressed
+// ensure.
+function failedTemplateOf(kind: 'standard' | 'desktop'): SandboxTemplate | undefined {
+  return templates.value.find((item) => (
+    (kind === 'standard' ? item.standard : item.desktop) && isTemplateFailed(item)
+  ))
+}
+
 function createStandardTemplate() {
+  if (failedTemplateOf('standard')) return loadTemplates({ replaceStandard: true })
   return loadTemplates({ ensureStandard: true })
 }
 
 function createDesktopTemplate() {
+  if (failedTemplateOf('desktop')) return loadTemplates({ replaceDesktop: true })
   return loadTemplates({ ensureDesktop: true })
 }
 
