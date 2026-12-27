@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS knowledge_tags (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS knowledge_tag_sequences (
+    name VARCHAR(64) PRIMARY KEY,
+    value BIGINT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS knowledge_tag_relations (
     knowledge_id VARCHAR(36) NOT NULL,
     tag_id VARCHAR(36) NOT NULL,
@@ -242,4 +246,46 @@ func TestBatchCountReferences_ScopedToKnowledgeBase(t *testing.T) {
 	counts, err := tagRepo.BatchCountReferences(ctx, 1, kb1, []string{tag1})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), counts[tag1].KnowledgeCount)
+}
+
+func TestKnowledgeTagSeqIDStaysMonotonicAfterDeleteOnSQLite(t *testing.T) {
+	db := setupKnowledgeTagTestDB(t)
+	repo := NewKnowledgeTagRepository(db)
+	ctx := context.Background()
+	kbID := uuid.New().String()
+
+	tagA := &types.KnowledgeTag{
+		ID:              uuid.New().String(),
+		TenantID:        1,
+		KnowledgeBaseID: kbID,
+		Name:            "alpha",
+	}
+	require.NoError(t, repo.Create(ctx, tagA))
+	assert.Equal(t, int64(1), tagA.SeqID)
+
+	require.NoError(t, repo.Delete(ctx, 1, tagA.ID))
+	tagB := &types.KnowledgeTag{
+		ID:              uuid.New().String(),
+		TenantID:        1,
+		KnowledgeBaseID: kbID,
+		Name:            "beta",
+	}
+	require.NoError(t, repo.Create(ctx, tagB))
+	assert.Equal(t, int64(2), tagB.SeqID, "replacement tag must not reuse a deleted seq_id")
+
+	_, err := repo.GetBySeqID(ctx, 1, tagA.SeqID)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	got, err := repo.GetBySeqID(ctx, 1, tagB.SeqID)
+	require.NoError(t, err)
+	assert.Equal(t, tagB.ID, got.ID)
+
+	require.NoError(t, repo.Delete(ctx, 1, tagB.ID))
+	tagC := &types.KnowledgeTag{
+		ID:              uuid.New().String(),
+		TenantID:        1,
+		KnowledgeBaseID: kbID,
+		Name:            "gamma",
+	}
+	require.NoError(t, repo.Create(ctx, tagC))
+	assert.Equal(t, int64(3), tagC.SeqID, "emptying the table must not restart seq_id allocation")
 }

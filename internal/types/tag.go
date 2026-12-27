@@ -1,6 +1,7 @@
 package types
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/database/dialect"
@@ -40,17 +41,59 @@ func (t *KnowledgeTag) BeforeCreate(tx *gorm.DB) error {
 		return nil
 	}
 	if t.SeqID == 0 {
-		var maxSeqID *int64
-		tx.Unscoped().Model(&KnowledgeTag{}).
-			Select("MAX(seq_id)").
-			Scan(&maxSeqID)
-		if maxSeqID != nil {
-			t.SeqID = *maxSeqID + 1
-		} else {
-			t.SeqID = 1
+		nextSeqID, err := nextSQLiteKnowledgeTagSeqID(tx)
+		if err != nil || nextSeqID == 0 {
+			// Older test databases may not have run migration 000062 yet.
+			// Self-heal the counter table and seed it from live rows so seq_id
+			// stays monotonic after the first create.
+			if ensureErr := ensureSQLiteKnowledgeTagSeqCounter(tx); ensureErr != nil {
+				if err != nil {
+					return err
+				}
+				return ensureErr
+			}
+			nextSeqID, err = nextSQLiteKnowledgeTagSeqID(tx)
+			if err != nil {
+				return err
+			}
 		}
+		if nextSeqID <= 0 {
+			return fmt.Errorf("knowledge tag sequence counter returned invalid seq_id %d", nextSeqID)
+		}
+		t.SeqID = nextSeqID
 	}
 	return nil
+}
+
+const sqliteKnowledgeTagSeqCounter = "knowledge_tags"
+
+// nextSQLiteKnowledgeTagSeqID atomically increments and returns the SQLite
+// high-water mark. The counter table survives hard deletes of knowledge_tags,
+// preventing stale seq_id values from being handed to replacement tags.
+func nextSQLiteKnowledgeTagSeqID(tx *gorm.DB) (int64, error) {
+	var nextSeqID int64
+	err := tx.Raw(`
+		UPDATE knowledge_tag_sequences
+		SET value = value + 1
+		WHERE name = ?
+		RETURNING value
+	`, sqliteKnowledgeTagSeqCounter).Scan(&nextSeqID).Error
+	return nextSeqID, err
+}
+
+func ensureSQLiteKnowledgeTagSeqCounter(tx *gorm.DB) error {
+	if err := tx.Exec(`
+		CREATE TABLE IF NOT EXISTS knowledge_tag_sequences (
+			name VARCHAR(64) PRIMARY KEY,
+			value BIGINT NOT NULL
+		)
+	`).Error; err != nil {
+		return err
+	}
+	return tx.Exec(`
+		INSERT OR IGNORE INTO knowledge_tag_sequences (name, value)
+		VALUES (?, COALESCE((SELECT MAX(seq_id) FROM knowledge_tags), 0))
+	`, sqliteKnowledgeTagSeqCounter).Error
 }
 
 // KnowledgeTagWithStats represents tag information along with usage statistics.
