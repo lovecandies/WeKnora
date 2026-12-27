@@ -1910,18 +1910,29 @@ const enqueueUploads = (
     tagIds?: string[];
     /** Destination folder confirmed in the upload dialog; '' is the root. */
     targetFolder?: string;
+    /** Files the user chose to overwrite existing knowledge with. */
+    replacements?: Array<{ file: File; knowledgeId: string }>;
   } = {},
 ) => {
   const targetKbId = kbId.value;
-  if (!targetKbId || files.length === 0) return;
+  const replacements = options.replacements || [];
+  if (!targetKbId || (files.length === 0 && replacements.length === 0)) return;
   const targetFolder = options.targetFolder || ROOT_FOLDER_PATH;
+  const uploads = [
+    ...files.map(file => ({ file, fileName: buildUploadFileName(file, targetFolder) })),
+    ...replacements.map(({ file, knowledgeId }) => ({
+      file,
+      fileName: buildUploadFileName(file, targetFolder),
+      replaceKnowledgeId: knowledgeId,
+    })),
+  ];
   uploadTasksStore.enqueue({
     kbId: targetKbId,
     kbName: kbInfo.value?.name || '',
     targetFolder,
     tagIds: options.tagIds,
     processConfig: options.processConfig,
-    uploads: files.map(file => ({ file, fileName: buildUploadFileName(file, targetFolder) })),
+    uploads,
   });
 };
 
@@ -1976,15 +1987,17 @@ const handleUploadConfirmResult = async (result: UploadConfirmResult) => {
   }
 
   const files = result.files || [];
+  const replacements = result.replacements || [];
   const urls = result.urls || [];
   const processConfig = result.processConfig;
   const tagIds = result.tagIds || [];
 
-  if (files.length > 0) {
+  if (files.length > 0 || replacements.length > 0) {
     enqueueUploads(files, {
       processConfig,
       tagIds,
       targetFolder: result.targetFolder || ROOT_FOLDER_PATH,
+      replacements,
     });
   }
 

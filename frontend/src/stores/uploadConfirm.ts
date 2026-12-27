@@ -19,11 +19,17 @@ export interface UploadConfirmReparseSource {
   processOverrides?: KnowledgeProcessOverrides | null
 }
 
+export interface UploadFileReplacement {
+  file: File
+  knowledgeId: string
+}
+
 export interface UploadConfirmResult {
   processConfig?: KnowledgeProcessOverrides
   mode: UploadConfirmMode
   tagIds?: string[]
   files?: File[]
+  replacements?: UploadFileReplacement[]
   urls?: string[]
   manual?: UploadConfirmManualSource
   reparse?: UploadConfirmReparseSource

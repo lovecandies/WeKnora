@@ -519,6 +519,28 @@ export function uploadKnowledgeFile(
   return postUpload(`/api/v1/knowledge-bases/${kbId}/knowledge/file`, formData, onProgress, config);
 }
 
+export function replaceKnowledgeFile(
+  knowledgeId: string,
+  data: {
+    file: File
+    fileName?: string
+    metadata?: Record<string, string>
+  } = { file: new File([], '') },
+  onProgress?: (progressEvent: any) => void,
+  config?: { signal?: AbortSignal },
+) {
+  const formData = new FormData();
+  formData.append('file', data.file);
+  if (data.fileName) formData.append('fileName', data.fileName);
+  if (data.metadata) formData.append('metadata', JSON.stringify(data.metadata));
+  return postUpload(
+    `/api/v1/knowledge/${encodeURIComponent(knowledgeId)}/replace-file`,
+    formData,
+    onProgress,
+    config,
+  );
+}
+
 // 从URL创建知识
 // data.tag_ids: 可选，指定知识所属的多个标签 ID
 export function createKnowledgeFromURL(

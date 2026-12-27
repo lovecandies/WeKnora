@@ -508,6 +508,104 @@ func (h *KnowledgeHandler) CreateKnowledgeFromFile(c *gin.Context) {
 	})
 }
 
+// ReplaceKnowledgeFile godoc
+// @Summary      替换知识文件
+// @Description  原地替换已有文件知识的源文件并异步重新解析，保留知识 ID、标签、目录与引用关系
+// @Tags         知识管理
+// @Accept       multipart/form-data
+// @Produce      json
+// @Param        id        path      string  true   "知识ID"  extensions(x-agent=knowledge_id)
+// @Param        file      formData  file    true   "替换文件"
+// @Param        fileName  formData  string  false  "自定义文件名或包含目录的相对路径"
+// @Param        metadata  formData  string  false  "元数据JSON"
+// @Success      200       {object}  handler.DataMessageResponse{data=types.Knowledge}  "文件替换任务已提交"
+// @Failure      400       {object}  errors.AppError         "请求参数错误"
+// @Failure      403       {object}  errors.AppError         "权限不足"
+// @Failure      404       {object}  errors.AppError         "知识不存在"
+// @Failure      409       {object}  map[string]interface{}  "文件重复"
+// @Security     Bearer
+// @Security     ApiKeyAuth
+// @Router       /knowledge/{id}/replace-file [post]
+func (h *KnowledgeHandler) ReplaceKnowledgeFile(c *gin.Context) {
+	ctx := c.Request.Context()
+	logger.Info(ctx, "Start replacing knowledge file")
+
+	id := secutils.SanitizeForLog(c.Param("id"))
+	if knowledgeID := c.Param("knowledge_id"); knowledgeID != "" {
+		id = secutils.SanitizeForLog(knowledgeID)
+	}
+	if id == "" {
+		logger.Error(ctx, "Knowledge ID is empty")
+		c.Error(errors.NewBadRequestError("Knowledge ID cannot be empty"))
+		return
+	}
+
+	knowledge, effCtx, err := h.resolveKnowledgeAndValidateKBAccess(c, id, types.OrgRoleEditor)
+	if err != nil {
+		c.Error(err)
+		return
+	}
+	if c.Param("knowledge_id") != "" && knowledge.KnowledgeBaseID != c.Param("id") {
+		_ = c.Error(errors.NewBadRequestError("Knowledge does not belong to the URL knowledge base"))
+		return
+	}
+
+	maxSizeMB := utils.GetMaxFileSizeMB()
+	maxSize := maxSizeMB * 1024 * 1024
+	limitUploadBody(c, maxSize)
+
+	file, err := c.FormFile("file")
+	if err != nil {
+		if isRequestBodyTooLarge(err) {
+			logger.Error(ctx, "Replacement file size too large")
+			c.Error(errors.NewBadRequestError(fmt.Sprintf("文件大小不能超过%dMB", maxSizeMB)))
+			return
+		}
+		logger.Error(ctx, "Replacement file upload failed", err)
+		c.Error(errors.NewBadRequestError("File upload failed").WithDetails(err.Error()))
+		return
+	}
+	if file.Size > maxSize {
+		logger.Error(ctx, "Replacement file size too large")
+		c.Error(errors.NewBadRequestError(fmt.Sprintf("文件大小不能超过%dMB", maxSizeMB)))
+		return
+	}
+	if filepath.Separator == '\\' {
+		file.Filename = recoverWindowsMultipartFilename(file)
+	}
+
+	customFileName := secutils.SanitizeForLog(c.PostForm("fileName"))
+	var metadata map[string]string
+	if metadataStr := c.PostForm("metadata"); metadataStr != "" {
+		if err := json.Unmarshal([]byte(metadataStr), &metadata); err != nil {
+			logger.Error(ctx, "Failed to parse replacement metadata", err)
+			c.Error(errors.NewBadRequestError("Invalid metadata format").WithDetails(err.Error()))
+			return
+		}
+	}
+
+	knowledge, err = h.kgService.ReplaceKnowledgeFile(effCtx, id, file, customFileName, metadata)
+	if err != nil {
+		if h.handleDuplicateKnowledgeError(c, err, knowledge, "file") {
+			return
+		}
+		if appErr, ok := errors.IsAppError(err); ok {
+			c.Error(appErr)
+			return
+		}
+		logger.ErrorWithFields(ctx, err, map[string]interface{}{"knowledge_id": id})
+		c.Error(errors.NewInternalServerError(err.Error()))
+		return
+	}
+
+	logger.Infof(ctx, "Knowledge file replaced successfully, ID: %s", id)
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "Knowledge file replaced",
+		"data":    knowledge,
+	})
+}
+
 // CreateKnowledgeFromURLRequest is the body of the URL import endpoint.
 type CreateKnowledgeFromURLRequest struct {
 	// Page or file URL to import.

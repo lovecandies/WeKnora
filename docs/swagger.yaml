@@ -22271,6 +22271,66 @@ paths:
         target: knowledge.get
       x-agent-hint: Runs in the background; follow it with knowledge.get_parse_progress.
         Search results change meanwhile.
+  /knowledge/{id}/replace-file:
+    post:
+      consumes:
+      - multipart/form-data
+      description: 原地替换已有文件知识的源文件并异步重新解析，保留知识 ID、标签、目录与引用关系
+      parameters:
+      - description: 知识ID
+        in: path
+        name: id
+        required: true
+        type: string
+        x-agent: knowledge_id
+      - description: 替换文件
+        in: formData
+        name: file
+        required: true
+        type: file
+      - description: 自定义文件名或包含目录的相对路径
+        in: formData
+        name: fileName
+        type: string
+      - description: 元数据JSON
+        in: formData
+        name: metadata
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 文件替换任务已提交
+          schema:
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataMessageResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Tencent_WeKnora_internal_types.Knowledge'
+              type: object
+        "400":
+          description: 请求参数错误
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "403":
+          description: 权限不足
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "404":
+          description: 知识不存在
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "409":
+          description: 文件重复
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - Bearer: []
+      - ApiKeyAuth: []
+      summary: 替换知识文件
+      tags:
+      - 知识管理
   /knowledge/{id}/spans:
     get:
       consumes:

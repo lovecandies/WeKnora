@@ -623,6 +623,25 @@ curl -X PUT $BASE/api/v1/knowledge/manual/k-1 -H "Authorization: Bearer $TOKEN" 
   -H 'Content-Type: application/json' -d '{"content":"# 更新内容","status":"publish"}'
 ```
 
+### POST /api/v1/knowledge/:id/replace-file
+
+原地替换已有文件知识的源文件并异步重新解析，保留知识 ID、标签、目录、收藏和所有基于 ID 的引用。权限同 `reparse`（KB 创建者或 Admin+，KB write；API key `ingest`/full）。也支持 `POST /api/v1/knowledge-bases/:id/knowledge/:knowledge_id/replace-file`，知识必须属于 URL 指定的知识库。
+
+multipart/form-data 字段：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `file` | file | 是 | 替换后的源文件 |
+| `fileName` | string | 否 | 自定义文件名或包含目录的相对路径；带目录时移动到该目录，仅文件名时保留当前目录 |
+| `metadata` | JSON 字符串 | 否 | 合并到现有 metadata 的元数据 |
+
+响应：200 `{"success":true,"message":"Knowledge file replaced","data":{Knowledge}}`；若内容、文件名和目录与当前文档完全一致，返回 409 `duplicate_file` 且 `data` 为当前 Knowledge，不触发重新解析。
+
+```bash
+curl -X POST $BASE/api/v1/knowledge/k-1/replace-file \
+  -H "X-API-Key: $API_KEY" -F 'file=@./manual-v2.pdf'
+```
+
 ### POST /api/v1/knowledge/:id/reparse
 
 重新解析知识的权限同上。请求体可省略。

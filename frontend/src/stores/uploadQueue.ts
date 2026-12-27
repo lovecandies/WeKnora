@@ -30,6 +30,8 @@ export interface UploadPayload {
   file: File
   /** Path-qualified name the backend splits into folder + file name. */
   fileName?: string
+  /** Existing file knowledge to replace in place instead of creating a new row. */
+  replaceKnowledgeId?: string
 }
 
 export interface KnowledgeStatusRow {

@@ -107,6 +107,29 @@
                         </template>
                         {{ formatFileSize(file.size) }}
                       </span>
+                      <div v-if="conflictForFile(file)" class="file-conflict">
+                        <span class="file-conflict-info">
+                          {{ t('uploadConfirm.conflictExisting', {
+                            name: conflictForFile(file)?.file_name || conflictForFile(file)?.title || file.name,
+                            size: formatFileSize(conflictForFile(file)?.file_size || 0),
+                            status: conflictForFile(file)?.parse_status || t('uploadConfirm.conflictUnknownStatus'),
+                          }) }}
+                        </span>
+                        <div class="file-conflict-actions">
+                          <button
+                            type="button"
+                            class="conflict-choice"
+                            :class="{ 'conflict-choice--active': conflictDecisionFor(file) === 'replace' }"
+                            @click="setConflictDecision(file, 'replace')"
+                          >{{ t('uploadConfirm.overwriteExisting') }}</button>
+                          <button
+                            type="button"
+                            class="conflict-choice"
+                            :class="{ 'conflict-choice--active': conflictDecisionFor(file) === 'keep' }"
+                            @click="setConflictDecision(file, 'keep')"
+                          >{{ t('uploadConfirm.keepBoth') }}</button>
+                        </div>
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -685,8 +708,14 @@ import { useEditorResourcesStore } from '@/stores/editorResources'
 import { useUIStore } from '@/stores/ui'
 import { formatFileSize, getFileIcon } from '@/utils/files'
 import { getUploadFileKey } from '../utils/uploadSources'
-import { listKnowledgeTags, mergeImageActions, fetchImageAttrSchema, FALLBACK_IMAGE_ATTR_SCHEMA, type ImageActionsConfig, type ImageAttrSchema } from '@/api/knowledge-base'
+import { listKnowledgeFiles, listKnowledgeTags, mergeImageActions, fetchImageAttrSchema, FALLBACK_IMAGE_ATTR_SCHEMA, type ImageActionsConfig, type ImageAttrSchema } from '@/api/knowledge-base'
 import { imageAttrDisplay, imageAttrConditionDisplay } from '@/utils/imageAttrDisplay'
+import {
+  findUploadConflicts,
+  partitionUploadFiles,
+  type UploadConflictDecision,
+  type UploadConflictKnowledge,
+} from '../uploadConflicts'
 import KbUploadSourceDropdown from './KbUploadSourceDropdown.vue'
 import ImagePipelineSettings from '../ImagePipelineSettings.vue'
 import {
@@ -845,6 +874,10 @@ const destinationPickerVisible = ref(false)
 // Folders created in this dialog before upload; the server tree only gains them
 // once files land, so keep them here across picker open/close cycles.
 const pendingFolderPaths = ref<string[]>([])
+const uploadConflicts = ref<Map<string, UploadConflictKnowledge>>(new Map())
+const conflictDecisions = ref<Record<string, UploadConflictDecision>>({})
+const conflictsLoading = ref(false)
+let conflictRequestID = 0
 
 const pickerFolderOptions = computed(() => {
   const byPath = new Map<string, FolderOption>()
@@ -885,6 +918,70 @@ function fileRelativeDir(file: File): string {
 function fileDisplayTitle(file: File): string {
   const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath
   return relativePath || file.name
+}
+
+function conflictForFile(file: File): UploadConflictKnowledge | undefined {
+  return uploadConflicts.value.get(getUploadFileKey(file))
+}
+
+function conflictDecisionFor(file: File): UploadConflictDecision {
+  return conflictDecisions.value[getUploadFileKey(file)] || 'keep'
+}
+
+function setConflictDecision(file: File, decision: UploadConflictDecision) {
+  conflictDecisions.value = {
+    ...conflictDecisions.value,
+    [getUploadFileKey(file)]: decision,
+  }
+}
+
+async function loadUploadConflicts() {
+  const request = ++conflictRequestID
+  const kbId = props.kbInfo?.id
+  if (!kbId || props.mode !== 'file' || localFiles.value.length === 0) {
+    conflictsLoading.value = false
+    uploadConflicts.value = new Map()
+    conflictDecisions.value = {}
+    return
+  }
+  conflictsLoading.value = true
+  try {
+    const existing: UploadConflictKnowledge[] = []
+    const pageSize = 1000
+    const recursive = localFiles.value.some(file => Boolean(
+      (file as File & { webkitRelativePath?: string }).webkitRelativePath,
+    ))
+    for (let page = 1; page <= 50; page++) {
+      const response: any = await listKnowledgeFiles(kbId, {
+        page,
+        page_size: pageSize,
+        folder_path: localTargetFolder.value,
+        folder_recursive: recursive,
+      })
+      const rows = Array.isArray(response?.data) ? response.data : []
+      existing.push(...rows)
+      const total = Number(response?.total ?? existing.length)
+      if (rows.length < pageSize || existing.length >= total) break
+    }
+    if (request !== conflictRequestID) return
+    const found = findUploadConflicts(localFiles.value, localTargetFolder.value, existing)
+    const previous = uploadConflicts.value
+    const previousDecisions = conflictDecisions.value
+    const nextDecisions: Record<string, UploadConflictDecision> = {}
+    for (const [key, row] of found) {
+      nextDecisions[key] = previous.get(key)?.id === row.id && previousDecisions[key]
+        ? previousDecisions[key]
+        : 'keep'
+    }
+    uploadConflicts.value = found
+    conflictDecisions.value = nextDecisions
+  } catch {
+    if (request !== conflictRequestID) return
+    uploadConflicts.value = new Map()
+    conflictDecisions.value = {}
+  } finally {
+    if (request === conflictRequestID) conflictsLoading.value = false
+  }
 }
 
 function onDestinationCreated(path: string) {
@@ -1209,6 +1306,7 @@ function getSectionNavStatus(
 
 const canConfirm = computed(() => {
   if (props.mode === 'file' && batchItemCount.value === 0) return false
+  if (props.mode === 'file' && conflictsLoading.value) return false
   if (props.mode === 'manual' && !props.manualPreview?.content?.trim()) return false
   if (hasImages.value) {
     if (!uiState.value.multimodalConfig.enabled || !hasVisionModel.value) {
@@ -1614,6 +1712,26 @@ watch(
   },
 )
 
+watch(
+  () => [
+    props.visible,
+    props.mode,
+    localTargetFolder.value,
+    localFiles.value.map(getUploadFileKey).join('\0'),
+  ],
+  () => {
+    if (props.visible && props.mode === 'file') {
+      void loadUploadConflicts()
+    } else {
+      conflictRequestID++
+      conflictsLoading.value = false
+      uploadConflicts.value = new Map()
+      conflictDecisions.value = {}
+    }
+  },
+  { flush: 'post' },
+)
+
 watch(isGraphSectionAvailable, (available) => {
   if (!available && activeSection.value === 'graph') {
     activeSection.value = getDefaultSection()
@@ -1747,11 +1865,17 @@ const handleConfirm = () => {
   } else if (props.mode === 'reparse' && props.reparsePreview) {
     emit('confirm', { processConfig, mode: 'reparse', reparse: { ...props.reparsePreview } })
   } else {
+    const partitioned = partitionUploadFiles(
+      localFiles.value,
+      uploadConflicts.value,
+      conflictDecisions.value,
+    )
     emit('confirm', {
       processConfig,
       mode: 'file',
       tagIds: [...selectedTagIds.value],
-      files: [...localFiles.value],
+      files: partitioned.files,
+      replacements: partitioned.replacements,
       urls: [...localUrls.value],
       targetFolder: localTargetFolder.value,
     })
@@ -2151,6 +2275,47 @@ const handleConfirm = () => {
 .file-meta-sep {
   margin: 0 4px;
   color: var(--td-text-color-placeholder);
+}
+
+.file-conflict {
+  margin-top: 4px;
+  padding: 5px 6px;
+  border-radius: var(--app-radius-xs);
+  background: var(--td-bg-color-container-hover);
+}
+
+.file-conflict-info {
+  display: block;
+  overflow: hidden;
+  font-size: var(--app-text-xs);
+  line-height: 1.35;
+  color: var(--td-text-color-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.conflict-choice {
+  padding: 1px 6px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--app-radius-xs);
+  background: transparent;
+  font-size: var(--app-text-xs);
+  line-height: 1.4;
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+
+  &--active {
+    border-color: var(--td-brand-color);
+    background: var(--td-brand-color-light);
+    color: var(--td-brand-color);
+  }
 }
 
 .file-remove {
