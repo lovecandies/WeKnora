@@ -29,6 +29,7 @@ type LongConnClient struct {
 	appID             string
 	wsClient          *larkws.Client
 	botOpenIDProvider botOpenIDProvider
+	requireMention    bool
 }
 
 // NewLongConnClient creates a long connection client on the given region's cloud.
@@ -45,7 +46,7 @@ func NewLongConnClient(
 	// those are only used for webhook signature verification and decryption.
 	eventHandler := dispatcher.NewEventDispatcher("", "").
 		OnP2MessageReceiveV1(func(ctx context.Context, event *larkim.P2MessageReceiveV1) error {
-			msg := convertEvent(region, client.botOpenID(ctx), event)
+			msg := convertEventWithRequireMention(region, client.botOpenID(ctx), event, client.requireMention)
 			if msg == nil {
 				return nil
 			}
@@ -74,8 +75,15 @@ func NewLongConnClient(
 		appID:             appID,
 		wsClient:          wsClient,
 		botOpenIDProvider: botOpenIDProvider,
+		requireMention:    true,
 	}
 	return client
+}
+
+// SetRequireMention configures whether group messages must explicitly mention
+// this bot before they are handled. The default is true.
+func (c *LongConnClient) SetRequireMention(enabled bool) {
+	c.requireMention = enabled
 }
 
 // Start begins the WebSocket long connection. It blocks until ctx is cancelled.
@@ -85,8 +93,8 @@ func (c *LongConnClient) Start(ctx context.Context) error {
 }
 
 // botOpenID resolves this app's own bot open_id through the shared provider.
-// An empty value makes convertEvent fail closed for group messages, which is
-// safer than answering a message addressed to another bot.
+// When the group mention gate is enabled, an empty value makes convertEvent
+// fail closed rather than answering a message addressed to another bot.
 func (c *LongConnClient) botOpenID(ctx context.Context) string {
 	if c.botOpenIDProvider == nil {
 		logger.Warnf(ctx, "[%s] bot open_id provider is not configured", c.region.Label)
@@ -94,7 +102,7 @@ func (c *LongConnClient) botOpenID(ctx context.Context) string {
 	}
 	openID, err := c.botOpenIDProvider.BotOpenID(ctx)
 	if err != nil {
-		logger.Warnf(ctx, "[%s] failed to resolve bot open_id; ignoring group message: %v", c.region.Label, err)
+		logger.Warnf(ctx, "[%s] failed to resolve bot open_id: %v", c.region.Label, err)
 		return ""
 	}
 	return openID
@@ -141,9 +149,21 @@ func (l *feishuLoggerAdapter) Error(ctx context.Context, args ...interface{}) {
 	logger.Errorf(ctx, "[%s] %s", l.region.Label, fmt.Sprint(args...))
 }
 
-// convertEvent converts a Feishu/Lark SDK event to a unified IncomingMessage.
-// Supports text, file, image and post messages. Returns nil for other types.
+// convertEvent converts a Feishu/Lark SDK event to a unified IncomingMessage
+// with the default group mention gate enabled.
 func convertEvent(region Region, botOpenID string, event *larkim.P2MessageReceiveV1) *im.IncomingMessage {
+	return convertEventWithRequireMention(region, botOpenID, event, true)
+}
+
+// convertEventWithRequireMention converts a Feishu/Lark SDK event to a unified
+// IncomingMessage. Supports text, file, image and post messages. Returns nil
+// for other types.
+func convertEventWithRequireMention(
+	region Region,
+	botOpenID string,
+	event *larkim.P2MessageReceiveV1,
+	requireMention bool,
+) *im.IncomingMessage {
 	if event == nil || event.Event == nil || event.Event.Message == nil {
 		logger.Warnf(context.Background(), "[%s][RX] event dropped: nil event/event/message", region.Label)
 		return nil
@@ -172,10 +192,11 @@ func convertEvent(region Region, botOpenID string, event *larkim.P2MessageReceiv
 	// With the "receive all group messages" permission Feishu can deliver
 	// messages that are not aimed at this bot; without it, only @-mentions are
 	// delivered. Only handle a group message when this bot itself is explicitly
-	// @-mentioned. Feishu reports bot mentions as mentioned_type="bot", so we
-	// compare the mention open_id with this app's own bot open_id.
+	// @-mentioned, unless the channel explicitly disables the mention gate.
+	// Feishu reports bot mentions as mentioned_type="bot", so we compare the
+	// mention open_id with this app's own bot open_id.
 	isGroup := msg.ChatType != nil && *msg.ChatType == "group"
-	if isGroup && !mentionsBot(botOpenID, msg.Mentions) {
+	if isGroup && requireMention && !mentionsBot(botOpenID, msg.Mentions) {
 		logger.Infof(context.Background(),
 			"[%s][RX] ignoring group message without this bot mention: msg_id=%q", region.Label, ptrStr(msg.MessageId))
 		return nil

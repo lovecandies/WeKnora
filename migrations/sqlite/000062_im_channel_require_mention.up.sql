@@ -1,0 +1,1 @@
+ALTER TABLE im_channels ADD COLUMN require_mention INTEGER NOT NULL DEFAULT 1;

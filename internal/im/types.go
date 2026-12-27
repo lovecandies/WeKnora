@@ -28,6 +28,7 @@ type IMChannel struct {
 	KnowledgeBaseID string         `json:"knowledge_base_id" gorm:"type:varchar(36);default:''"`
 	BotIdentity     string         `json:"bot_identity"      gorm:"type:varchar(255);not null;default:'';uniqueIndex:idx_im_channels_bot_identity,where:deleted_at IS NULL AND bot_identity != ''"`
 	SessionMode     string         `json:"session_mode"      gorm:"type:varchar(20);not null;default:'user'"`
+	RequireMention  *bool          `json:"require_mention"   gorm:"not null;default:true"`
 	Credentials     Credentials    `json:"-"                 gorm:"type:jsonb;not null;default:'{}'"`
 	CreatedAt       time.Time      `json:"created_at"`
 	UpdatedAt       time.Time      `json:"updated_at"`
@@ -36,6 +37,19 @@ type IMChannel struct {
 
 func (IMChannel) TableName() string {
 	return "im_channels"
+}
+
+// RequiresMention reports whether group messages must explicitly mention the
+// bot. Unset defaults to true so existing channels keep the historical gate.
+func (ch *IMChannel) RequiresMention() bool {
+	return ch.RequireMention == nil || *ch.RequireMention
+}
+
+func (ch *IMChannel) ensureRequireMentionDefault() {
+	if ch.RequireMention == nil {
+		enabled := true
+		ch.RequireMention = &enabled
+	}
 }
 
 // IMChannelSummary is the HTTP-safe response shape for IM channels.
@@ -54,6 +68,7 @@ type IMChannelSummary struct {
 	KnowledgeBaseID       string    `json:"knowledge_base_id"`
 	BotIdentity           string    `json:"bot_identity"`
 	SessionMode           string    `json:"session_mode"`
+	RequireMention        bool      `json:"require_mention"`
 	CredentialsConfigured bool      `json:"credentials_configured"`
 	CreatedAt             time.Time `json:"created_at"`
 	UpdatedAt             time.Time `json:"updated_at"`
@@ -74,6 +89,7 @@ func SummarizeIMChannel(ch IMChannel) IMChannelSummary {
 		KnowledgeBaseID:       ch.KnowledgeBaseID,
 		BotIdentity:           sanitizeBotIdentityForResponse(ch.BotIdentity),
 		SessionMode:           ch.SessionMode,
+		RequireMention:        ch.RequiresMention(),
 		CredentialsConfigured: imCredentialsConfigured(ch.Credentials),
 		CreatedAt:             ch.CreatedAt,
 		UpdatedAt:             ch.UpdatedAt,
@@ -137,6 +153,7 @@ func (ch *IMChannel) BeforeCreate(tx *gorm.DB) error {
 	if ch.SessionMode == "" {
 		ch.SessionMode = string(SessionModeUser)
 	}
+	ch.ensureRequireMentionDefault()
 	if err := ch.validateSessionMode(); err != nil {
 		return err
 	}
@@ -153,6 +170,7 @@ func (ch *IMChannel) BeforeSave(tx *gorm.DB) error {
 	if ch.SessionMode == "" {
 		ch.SessionMode = string(SessionModeUser)
 	}
+	ch.ensureRequireMentionDefault()
 	if err := ch.validateSessionMode(); err != nil {
 		return err
 	}

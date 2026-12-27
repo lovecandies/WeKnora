@@ -74,6 +74,10 @@ type Adapter struct {
 	// this bot from other bots in the same group.
 	botOpenIDMu sync.Mutex
 	botOpenID   string
+
+	// requireMention gates group messages on an explicit @mention of this bot.
+	// Defaults to true; channels can disable it for broadcast-style replies.
+	requireMention bool
 }
 
 // NewAdapter creates a new adapter for the given region (RegionFeishu or RegionLark).
@@ -95,7 +99,14 @@ func NewAdapter(region Region, appID, appSecret, verificationToken, encryptKey, 
 		verificationToken: verificationToken,
 		encryptKey:        encryptKey,
 		apiBaseURL:        apiBaseURL,
+		requireMention:    true,
 	}, nil
+}
+
+// SetRequireMention configures whether group messages must explicitly mention
+// this bot before they are handled. The default is true.
+func (a *Adapter) SetRequireMention(enabled bool) {
+	a.requireMention = enabled
 }
 
 // BotOpenID returns the app's own bot open_id, fetching and caching it on the
@@ -416,9 +427,10 @@ func (a *Adapter) ParseCallback(c *gin.Context) (*im.IncomingMessage, error) {
 
 	// Keep webhook delivery in sync with the WebSocket path. In group chats
 	// Feishu may deliver every message when the app has the "receive all group
-	// messages" permission; only continue when this app's own bot is mentioned.
+	// messages" permission; only continue when this app's own bot is mentioned,
+	// unless the channel explicitly disables the mention gate.
 	botOpenID := ""
-	if msg.ChatType == "group" {
+	if msg.ChatType == "group" && a.requireMention {
 		botOpenID, err = a.BotOpenID(c.Request.Context())
 		if err != nil {
 			logger.Warnf(c.Request.Context(),

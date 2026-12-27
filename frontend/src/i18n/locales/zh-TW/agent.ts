@@ -844,6 +844,8 @@ export default {
       wecomWSEndpointHint: '可選，私有化部署時填寫自定義 WebSocket 地址，留空則使用預設公有雲地址。內網地址需將域名加入 SSRF_WHITELIST 環境變數',
       wecomAPIBaseURLHint: '可選，私有化部署時填寫自定義 API 地址，留空則使用預設公有雲地址。內網地址需將域名加入 SSRF_WHITELIST 環境變數',
       feishuAPIBaseURLHint: '可選。若伺服器能直連外網則留空；若需透過代理才能存取飛書，填寫反向代理地址（如 nginx，http://host:port）。內網地址需將域名加入 SSRF_WHITELIST 環境變數',
+      requireMention: '群聊中需要 {\'@\'} 機器人',
+      requireMentionHint: '關閉後，機器人會回覆群組中的所有訊息，而不只回覆 {\'@\'} 它的訊息。',
       fileKnowledgeBase: '檔案儲存知識庫',
       fileKnowledgeBasePlaceholder: '選擇知識庫（可選）',
       fileKnowledgeBaseHint: '設定後，使用者傳送的檔案將自動儲存到該知識庫中',

@@ -672,6 +672,7 @@ func TestCredentials_PostgreSQLRoundTrip(t *testing.T) {
 			knowledge_base_id VARCHAR(36) DEFAULT '',
 			bot_identity VARCHAR(255) NOT NULL DEFAULT '',
 			session_mode VARCHAR(20) NOT NULL DEFAULT 'user',
+			require_mention BOOLEAN NOT NULL DEFAULT true,
 			credentials JSONB NOT NULL DEFAULT '{}',
 			created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,

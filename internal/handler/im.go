@@ -67,6 +67,7 @@ func (h *IMHandler) CreateIMChannel(c *gin.Context) {
 		OutputMode      string     `json:"output_mode"`
 		Locale          string     `json:"locale"`
 		SessionMode     string     `json:"session_mode"`
+		RequireMention  *bool      `json:"require_mention"`
 		KnowledgeBaseID string     `json:"knowledge_base_id"`
 		Credentials     types.JSON `json:"credentials"`
 		Enabled         *bool      `json:"enabled"`
@@ -90,17 +91,22 @@ func (h *IMHandler) CreateIMChannel(c *gin.Context) {
 		return
 	}
 
+	requireMention := true
+	if req.RequireMention != nil {
+		requireMention = *req.RequireMention
+	}
 	channel := &im.IMChannel{
-		TenantID:    tenantID,
-		AgentID:     agentID,
-		Platform:    req.Platform,
-		Name:        req.Name,
-		Mode:        req.Mode,
-		OutputMode:  req.OutputMode,
-		Locale:      locale,
-		SessionMode: req.SessionMode,
-		Credentials: im.Credentials(req.Credentials),
-		Enabled:     true,
+		TenantID:       tenantID,
+		AgentID:        agentID,
+		Platform:       req.Platform,
+		Name:           req.Name,
+		Mode:           req.Mode,
+		OutputMode:     req.OutputMode,
+		Locale:         locale,
+		SessionMode:    req.SessionMode,
+		RequireMention: &requireMention,
+		Credentials:    im.Credentials(req.Credentials),
+		Enabled:        true,
 	}
 	// The route guard passes an agent it cannot find in this workspace; both
 	// the agent and the file-saving KB must belong to the channel's workspace.
@@ -231,6 +237,7 @@ func (h *IMHandler) UpdateIMChannel(c *gin.Context) {
 		OutputMode      *string    `json:"output_mode"`
 		Locale          *string    `json:"locale"`
 		SessionMode     *string    `json:"session_mode"`
+		RequireMention  *bool      `json:"require_mention"`
 		KnowledgeBaseID *string    `json:"knowledge_base_id"`
 		Credentials     types.JSON `json:"credentials"`
 		Enabled         *bool      `json:"enabled"`
@@ -261,6 +268,10 @@ func (h *IMHandler) UpdateIMChannel(c *gin.Context) {
 	}
 	if req.SessionMode != nil {
 		channel.SessionMode = *req.SessionMode
+	}
+	if req.RequireMention != nil {
+		value := *req.RequireMention
+		channel.RequireMention = &value
 	}
 	if req.KnowledgeBaseID != nil {
 		ctx := c.Request.Context()

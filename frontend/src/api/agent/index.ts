@@ -357,6 +357,7 @@ export interface IMChannel {
   output_mode: 'stream' | 'full';
   locale?: '' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ko-KR' | 'ja-JP' | 'ru-RU';
   session_mode?: 'user' | 'thread';
+  require_mention?: boolean;
   knowledge_base_id?: string;
   credentials: Record<string, any>;
   created_at?: string;
@@ -381,6 +382,7 @@ export interface IMChannelOverview {
   output_mode: IMChannel['output_mode'];
   locale?: IMChannel['locale'];
   session_mode?: IMChannel['session_mode'];
+  require_mention?: boolean;
   bot_identity: string;
   created_at: string;
   updated_at: string;

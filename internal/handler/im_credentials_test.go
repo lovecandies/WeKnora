@@ -63,6 +63,7 @@ func setupIMHandlerTestEnv(t *testing.T, tenantID uint64, agentID string) (*gin.
 		knowledge_base_id TEXT DEFAULT '',
 		bot_identity TEXT NOT NULL DEFAULT '',
 		session_mode TEXT NOT NULL DEFAULT 'user',
+		require_mention NUMERIC NOT NULL DEFAULT 1,
 		credentials TEXT NOT NULL DEFAULT '{}',
 		created_at DATETIME,
 		updated_at DATETIME,

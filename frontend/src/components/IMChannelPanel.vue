@@ -325,6 +325,18 @@
                 <t-input v-model="formData.credentials.api_base_url" placeholder="https://open.feishu.cn" />
                 <p class="form-desc">{{ $t('agentEditor.im.feishuAPIBaseURLHint') }}</p>
               </div>
+              <div class="settings-group">
+                <div class="setting-row setting-row--last">
+                  <div class="setting-info">
+                    <label>{{ $t('agentEditor.im.requireMention') }}</label>
+                    <p class="desc">{{ $t('agentEditor.im.requireMentionHint') }}</p>
+                  </div>
+                  <div class="setting-control">
+                    <t-switch :value="formData.require_mention" size="small"
+                      @change="(v: boolean) => { formData.require_mention = v }" />
+                  </div>
+                </div>
+              </div>
               <template v-if="formData.mode === 'webhook'">
                 <div class="form-item">
                   <label class="form-label">Verification Token</label>
@@ -750,6 +762,7 @@ const formData = ref({
   output_mode: 'stream' as 'stream' | 'full',
   locale: '' as IMLocale,
   session_mode: 'user' as 'user' | 'thread',
+  require_mention: true,
   knowledge_base_id: '',
   credentials: defaultCredentials(),
 });
@@ -1006,6 +1019,7 @@ async function editChannel(channel: IMChannel | IMChannelOverview) {
     output_mode: fullChannel.output_mode,
     locale: fullChannel.locale || '',
     session_mode: fullChannel.session_mode || 'user',
+    require_mention: fullChannel.require_mention !== false,
     knowledge_base_id: fullChannel.knowledge_base_id || '',
     credentials: { ...fullChannel.credentials },
   };
@@ -1031,6 +1045,7 @@ function resetForm() {
     output_mode: 'stream',
     locale: '',
     session_mode: 'user',
+    require_mention: true,
     knowledge_base_id: '',
     credentials: defaultCredentials(),
   };
@@ -1061,6 +1076,7 @@ async function handleSave() {
         output_mode: formData.value.output_mode,
         locale: formData.value.locale,
         session_mode: formData.value.session_mode,
+        require_mention: formData.value.require_mention,
         knowledge_base_id: normalizeOptionalString(formData.value.knowledge_base_id),
         credentials: formData.value.credentials,
         enabled: editingEnabled.value,
@@ -1080,6 +1096,7 @@ async function handleSave() {
         output_mode: formData.value.output_mode,
         locale: formData.value.locale,
         session_mode: formData.value.session_mode,
+        require_mention: formData.value.require_mention,
         knowledge_base_id: normalizeOptionalString(formData.value.knowledge_base_id),
         credentials: formData.value.credentials,
       });

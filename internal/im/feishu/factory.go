@@ -33,6 +33,7 @@ func NewFactory(region Region) im.AdapterFactory {
 		if err != nil {
 			return nil, nil, fmt.Errorf("create %s adapter: %w", region.Platform, err)
 		}
+		adapter.SetRequireMention(channel.RequiresMention())
 
 		mode := im.ResolveMode(channel, "websocket")
 
@@ -42,6 +43,7 @@ func NewFactory(region Region) im.AdapterFactory {
 
 		case "websocket":
 			client := NewLongConnClient(region, appID, appSecret, apiBaseURL, adapter, msgHandler)
+			client.SetRequireMention(channel.RequiresMention())
 
 			wsCtx, wsCancel := context.WithCancel(context.Background())
 			go func() {

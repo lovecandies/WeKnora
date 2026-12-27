@@ -3199,20 +3199,21 @@ func (s *Service) ListChannelsByAgent(agentID string, tenantID uint64) ([]IMChan
 // Credentials are intentionally omitted so this type is safe to return from the
 // tenant-scoped list endpoint.
 type ChannelWithAgent struct {
-	ID          string    `json:"id"`
-	TenantID    uint64    `json:"tenant_id"`
-	AgentID     string    `json:"agent_id"`
-	AgentName   string    `json:"agent_name"`
-	Platform    string    `json:"platform"`
-	Name        string    `json:"name"`
-	Enabled     bool      `json:"enabled"`
-	Mode        string    `json:"mode"`
-	OutputMode  string    `json:"output_mode"`
-	Locale      string    `json:"locale"`
-	SessionMode string    `json:"session_mode"`
-	BotIdentity string    `json:"bot_identity"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID             string    `json:"id"`
+	TenantID       uint64    `json:"tenant_id"`
+	AgentID        string    `json:"agent_id"`
+	AgentName      string    `json:"agent_name"`
+	Platform       string    `json:"platform"`
+	Name           string    `json:"name"`
+	Enabled        bool      `json:"enabled"`
+	Mode           string    `json:"mode"`
+	OutputMode     string    `json:"output_mode"`
+	Locale         string    `json:"locale"`
+	SessionMode    string    `json:"session_mode"`
+	RequireMention bool      `json:"require_mention"`
+	BotIdentity    string    `json:"bot_identity"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // ListChannelsByTenant returns all non-deleted IM channels in the given tenant,
@@ -3227,7 +3228,7 @@ func (s *Service) ListChannelsByTenant(ctx context.Context, tenantID uint64) ([]
 		Select(`c.id, c.tenant_id, c.agent_id,
                 COALESCE(a.name, '') AS agent_name,
                 c.platform, c.name, c.enabled, c.mode, c.output_mode, c.locale,
-                c.session_mode, c.bot_identity, c.created_at, c.updated_at`).
+                c.session_mode, c.require_mention, c.bot_identity, c.created_at, c.updated_at`).
 		Joins(`LEFT JOIN custom_agents AS a
                ON a.id = c.agent_id AND a.tenant_id = c.tenant_id AND a.deleted_at IS NULL`).
 		Where("c.tenant_id = ? AND c.deleted_at IS NULL", tenantID)
@@ -3342,6 +3343,7 @@ func (s *Service) UpdateChannel(channel *IMChannel) error {
 			"output_mode":       channel.OutputMode,
 			"locale":            channel.Locale,
 			"session_mode":      channel.SessionMode,
+			"require_mention":   channel.RequiresMention(),
 			"knowledge_base_id": channel.KnowledgeBaseID,
 			"enabled":           channel.Enabled,
 			"agent_id":          channel.AgentID,
@@ -3394,6 +3396,7 @@ func (s *Service) UpdateChannelMetadata(channel *IMChannel, modeChanged bool) er
 		"output_mode":       channel.OutputMode,
 		"locale":            channel.Locale,
 		"session_mode":      channel.SessionMode,
+		"require_mention":   channel.RequiresMention(),
 		"knowledge_base_id": channel.KnowledgeBaseID,
 		"enabled":           channel.Enabled,
 		"agent_id":          channel.AgentID,
