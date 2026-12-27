@@ -536,6 +536,8 @@ func (s *knowledgeBaseService) resolveUpdatedVLMConfig(
 	next := current
 	next.Enabled = requested.Enabled
 	next.ModelID = strings.TrimSpace(requested.ModelID)
+	next.OCRModelID = strings.TrimSpace(requested.OCRModelID)
+	next.CaptionModelID = strings.TrimSpace(requested.CaptionModelID)
 	next.DescriptionLanguage = strings.TrimSpace(requested.DescriptionLanguage)
 	next.CustomInstructions = strings.TrimSpace(requested.CustomInstructions)
 	if err := types.ValidateKnowledgeBasePromptInstructions(&types.KnowledgeBase{VLMConfig: next}); err != nil {
@@ -544,6 +546,8 @@ func (s *knowledgeBaseService) resolveUpdatedVLMConfig(
 	pureLegacy := current.ModelID == "" && current.ModelName != "" && current.BaseURL != ""
 	if !next.Enabled {
 		next.ModelID = ""
+		next.OCRModelID = ""
+		next.CaptionModelID = ""
 		legacyEcho := pureLegacy &&
 			requested.ModelName == current.ModelName && requested.BaseURL == current.BaseURL
 		if !legacyEcho {
@@ -551,26 +555,49 @@ func (s *knowledgeBaseService) resolveUpdatedVLMConfig(
 		}
 		return next, nil
 	}
+	if next.ModelID == "" && !pureLegacy {
+		return types.VLMConfig{}, apperrors.NewBadRequestError(
+			"vlm_config.model_id is required when enabled")
+	}
 	if next.ModelID == "" {
-		if !pureLegacy {
+		if next.OCRModelID != "" || next.CaptionModelID != "" {
 			return types.VLMConfig{}, apperrors.NewBadRequestError(
-				"vlm_config.model_id is required when enabled")
+				"vlm_config.model_id is required when selecting OCR or caption models")
 		}
 		return next, nil
 	}
-	model, err := s.modelService.GetModelByID(ctx, next.ModelID)
-	if errors.Is(err, ErrModelNotFound) {
-		return types.VLMConfig{}, apperrors.NewBadRequestError("vlm_config.model_id: model not found")
+	if err := s.validateVLMConfigModel(ctx, "vlm_config.model_id", next.ModelID); err != nil {
+		return types.VLMConfig{}, err
 	}
-	if err != nil {
-		return types.VLMConfig{}, fmt.Errorf("get vlm model %s: %w", next.ModelID, err)
+	if next.OCRModelID != "" {
+		if err := s.validateVLMConfigModel(ctx, "vlm_config.ocr_model_id", next.OCRModelID); err != nil {
+			return types.VLMConfig{}, err
+		}
 	}
-	if !model.SupportsType(types.ModelTypeVLLM) {
-		return types.VLMConfig{}, apperrors.NewBadRequestError(
-			fmt.Sprintf("vlm_config.model_id: model type is %s, want %s", model.Type, types.ModelTypeVLLM))
+	if next.CaptionModelID != "" {
+		if err := s.validateVLMConfigModel(ctx, "vlm_config.caption_model_id", next.CaptionModelID); err != nil {
+			return types.VLMConfig{}, err
+		}
 	}
 	clearLegacyVLMFields(&next)
 	return next, nil
+}
+
+func (s *knowledgeBaseService) validateVLMConfigModel(
+	ctx context.Context, field, modelID string,
+) error {
+	model, err := s.modelService.GetModelByID(ctx, modelID)
+	if errors.Is(err, ErrModelNotFound) {
+		return apperrors.NewBadRequestError(field + ": model not found")
+	}
+	if err != nil {
+		return fmt.Errorf("get vlm model %s: %w", modelID, err)
+	}
+	if !model.SupportsType(types.ModelTypeVLLM) {
+		return apperrors.NewBadRequestError(
+			fmt.Sprintf("%s: model type is %s, want %s", field, model.Type, types.ModelTypeVLLM))
+	}
+	return nil
 }
 
 // clearLegacyVLMFields drops the pre-model-management inline VLM endpoint.

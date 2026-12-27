@@ -74,6 +74,10 @@ type VLMConfigOverride struct {
 	Enabled *bool `json:"enabled,omitempty" extensions:"x-agent=vlm_enabled"`
 	// Model that writes image captions. model.list returns the ids.
 	ModelID string `json:"model_id,omitempty" extensions:"x-agent=vlm_model_id"`
+	// OCRModelID optionally routes image OCR to a dedicated VLM. Nil uses ModelID.
+	OCRModelID *string `json:"ocr_model_id,omitempty" extensions:"x-agent=ocr_model_id"`
+	// CaptionModelID optionally routes image captions to a dedicated VLM. Nil uses ModelID.
+	CaptionModelID *string `json:"caption_model_id,omitempty" extensions:"x-agent=caption_model_id"`
 	// DescriptionLanguage is the language of generated image captions. Empty follows the document language.
 	DescriptionLanguage string `json:"description_language,omitempty" extensions:"x-agent=vlm_language"`
 	// CustomInstructions adds image-reading guidance. The OCR and Markdown format stay fixed.

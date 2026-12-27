@@ -104,6 +104,8 @@ type KBModelConfigRequest struct {
 	VLMConfig        *struct {
 		Enabled             *bool   `json:"enabled"`
 		ModelID             *string `json:"model_id"`
+		OCRModelID          *string `json:"ocr_model_id"`
+		CaptionModelID      *string `json:"caption_model_id"`
 		DescriptionLanguage *string `json:"description_language"`
 		CustomInstructions  *string `json:"custom_instructions"`
 		ModelName           *string `json:"model_name"`
@@ -342,6 +344,12 @@ func (h *InitializationHandler) UpdateKBConfig(c *gin.Context) {
 		if req.VLMConfig.ModelID != nil {
 			kb.VLMConfig.ModelID = *req.VLMConfig.ModelID
 		}
+		if req.VLMConfig.OCRModelID != nil {
+			kb.VLMConfig.OCRModelID = *req.VLMConfig.OCRModelID
+		}
+		if req.VLMConfig.CaptionModelID != nil {
+			kb.VLMConfig.CaptionModelID = *req.VLMConfig.CaptionModelID
+		}
 		if req.VLMConfig.DescriptionLanguage != nil {
 			kb.VLMConfig.DescriptionLanguage = strings.TrimSpace(*req.VLMConfig.DescriptionLanguage)
 		}
@@ -367,6 +375,22 @@ func (h *InitializationHandler) UpdateKBConfig(c *gin.Context) {
 				logger.Warn(ctx, "VLM model not found")
 				kb.VLMConfig.Enabled = false
 				kb.VLMConfig.ModelID = ""
+				kb.VLMConfig.OCRModelID = ""
+				kb.VLMConfig.CaptionModelID = ""
+			}
+		}
+		if req.VLMConfig.OCRModelID != nil && kb.VLMConfig.Enabled && kb.VLMConfig.OCRModelID != "" {
+			model, err := h.modelService.GetModelByID(ctx, kb.VLMConfig.OCRModelID)
+			if err != nil || model == nil || !model.SupportsType(types.ModelTypeVLLM) {
+				logger.Warn(ctx, "VLM OCR model not found or not a VLLM model")
+				kb.VLMConfig.OCRModelID = ""
+			}
+		}
+		if req.VLMConfig.CaptionModelID != nil && kb.VLMConfig.Enabled && kb.VLMConfig.CaptionModelID != "" {
+			model, err := h.modelService.GetModelByID(ctx, kb.VLMConfig.CaptionModelID)
+			if err != nil || model == nil || !model.SupportsType(types.ModelTypeVLLM) {
+				logger.Warn(ctx, "VLM caption model not found or not a VLLM model")
+				kb.VLMConfig.CaptionModelID = ""
 			}
 		}
 	}
@@ -375,6 +399,8 @@ func (h *InitializationHandler) UpdateKBConfig(c *gin.Context) {
 		// Legacy bindings also enable VLM, independently of Enabled.
 		kb.VLMConfig.Enabled = false
 		kb.VLMConfig.ModelID = ""
+		kb.VLMConfig.OCRModelID = ""
+		kb.VLMConfig.CaptionModelID = ""
 		kb.VLMConfig.ModelName = ""
 		kb.VLMConfig.BaseURL = ""
 	}

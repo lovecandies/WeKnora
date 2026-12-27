@@ -289,7 +289,7 @@ func (s *ImageMultimodalService) Handle(ctx context.Context, task *asynq.Task) (
 				payload.ImageURL)
 		}
 	}()
-	vlmModel, vlmCfg, err := s.resolveVLM(ctx, payload.KnowledgeBaseID, payload.KnowledgeID)
+	captionModel, ocrModel, vlmCfg, err := s.resolveImageModels(ctx, payload.KnowledgeBaseID, payload.KnowledgeID)
 	if errors.Is(err, errMultimodalDisabled) {
 		// Already queued when the KB changed. Drain this slot without a provider call or retry.
 		logger.Infof(ctx, "[ImageMultimodal] Multimodal disabled, skipping image for %s", payload.KnowledgeID)
@@ -311,8 +311,16 @@ func (s *ImageMultimodalService) Handle(ctx context.Context, task *asynq.Task) (
 	} else {
 		imgOut["vlm_model_id"] = "legacy_inline"
 	}
+	if id := strings.TrimSpace(vlmCfg.CaptionModelID); id != "" {
+		imgOut["caption_model_id"] = id
+	}
+	if id := strings.TrimSpace(vlmCfg.OCRModelID); id != "" {
+		imgOut["ocr_model_id"] = id
+	}
 
-	handleErr = wrapSkipRetry(s.processImage(ctx, &payload, vlmModel, vlmCfg, tracker, imgOut))
+	handleErr = wrapSkipRetry(s.processImageWithModels(
+		ctx, &payload, captionModel, ocrModel, vlmCfg, tracker, imgOut,
+	))
 	return handleErr
 }
 
@@ -358,6 +366,24 @@ func (s *ImageMultimodalService) processImage(
 	tracker SpanTracker,
 	out types.JSONMap,
 ) error {
+	return s.processImageWithModels(ctx, payload, vlmModel, vlmModel, vlmCfg, tracker, out)
+}
+
+func (s *ImageMultimodalService) processImageWithModels(
+	ctx context.Context,
+	payload *types.ImageMultimodalPayload,
+	captionModel vlm.VLM,
+	ocrModel vlm.VLM,
+	vlmCfg types.VLMConfig,
+	tracker SpanTracker,
+	out types.JSONMap,
+) error {
+	if captionModel == nil {
+		captionModel = ocrModel
+	}
+	if ocrModel == nil {
+		ocrModel = captionModel
+	}
 	// Selected from the payload because a task in flight was enqueued for one
 	// pipeline and must not be re-routed by an edit made since; the id also
 	// lands on the trace, which reading image_info alone cannot do.
@@ -433,17 +459,19 @@ func (s *ImageMultimodalService) processImage(
 	// action-loop layout did (a failed OCR fails the .ocr subspan and the
 	// outcome summary, without failing or retrying the whole image).
 	rc := &runContext{
-		payload:    payload,
-		pipelineID: string(pipeline.ID()),
-		params:     payload.ImagePipelineParams,
-		declared:   pipeline.Fields(),
-		model:      vlmModel,
-		imageBytes: imgBytes,
-		vlmCfg:     vlmCfg,
-		imageInfo:  &imageInfo,
-		out:        out,
-		tracker:    tracker,
-		imgSpan:    imgSpan,
+		payload:      payload,
+		pipelineID:   string(pipeline.ID()),
+		params:       payload.ImagePipelineParams,
+		declared:     pipeline.Fields(),
+		model:        captionModel,
+		captionModel: captionModel,
+		ocrModel:     ocrModel,
+		imageBytes:   imgBytes,
+		vlmCfg:       vlmCfg,
+		imageInfo:    &imageInfo,
+		out:          out,
+		tracker:      tracker,
+		imgSpan:      imgSpan,
 		// The preprocess action asks this to straighten the page. Nil is fine:
 		// the action reports "unavailable" and OCR reads the original bytes.
 		preprocessor: s.docReader,
@@ -1125,6 +1153,41 @@ func (s *ImageMultimodalService) resolveVLM(ctx context.Context, kbID, knowledge
 		model = s.governance.Vision(kb.TenantID, ref, model)
 	}
 	return model, vlmCfg, err
+}
+
+// resolveImageModels resolves the caption and OCR VLMs separately when the
+// knowledge base or document override selects dedicated models; each falls
+// back to the base VLM when its optional model ID is empty.
+func (s *ImageMultimodalService) resolveImageModels(
+	ctx context.Context, kbID, knowledgeID string,
+) (vlm.VLM, vlm.VLM, types.VLMConfig, error) {
+	baseModel, vlmCfg, err := s.resolveVLM(ctx, kbID, knowledgeID)
+	if err != nil {
+		return nil, nil, vlmCfg, err
+	}
+	captionModel, err := s.resolveTaskVLM(ctx, baseModel, vlmCfg.ModelID, vlmCfg.CaptionModelID, "caption")
+	if err != nil {
+		return nil, nil, vlmCfg, err
+	}
+	ocrModel, err := s.resolveTaskVLM(ctx, baseModel, vlmCfg.ModelID, vlmCfg.OCRModelID, "OCR")
+	if err != nil {
+		return nil, nil, vlmCfg, err
+	}
+	return captionModel, ocrModel, vlmCfg, nil
+}
+
+func (s *ImageMultimodalService) resolveTaskVLM(
+	ctx context.Context, base vlm.VLM, baseModelID, taskModelID, role string,
+) (vlm.VLM, error) {
+	id := strings.TrimSpace(taskModelID)
+	if id == "" || id == strings.TrimSpace(baseModelID) {
+		return base, nil
+	}
+	model, err := s.modelService.GetVLMModel(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("resolve %s VLM model %s: %w", role, id, err)
+	}
+	return model, nil
 }
 
 // resolveFileServiceForPayload resolves tenant/KB scoped file service for reading provider:// URLs.

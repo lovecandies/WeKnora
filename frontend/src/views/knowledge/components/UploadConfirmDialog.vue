@@ -390,6 +390,40 @@
                         </div>
                         <div v-if="uiState.multimodalConfig.enabled" class="setting-row">
                           <div class="setting-info">
+                            <label>{{ t('knowledgeEditor.advanced.multimodal.ocrModelLabel') }}</label>
+                            <p class="desc">{{ t('knowledgeEditor.advanced.multimodal.ocrModelDescription') }}</p>
+                          </div>
+                          <div class="setting-control">
+                            <ModelSelector
+                              model-type="VLLM"
+                              clearable
+                              :selected-model-id="uiState.multimodalConfig.ocrModelId"
+                              :all-models="allModels"
+                              :placeholder="t('knowledgeEditor.advanced.multimodal.ocrModelPlaceholder')"
+                              @update:selected-model-id="handleMultimodalOCRChange"
+                              @add-model="handleAddVLLMModel"
+                            />
+                          </div>
+                        </div>
+                        <div v-if="uiState.multimodalConfig.enabled" class="setting-row">
+                          <div class="setting-info">
+                            <label>{{ t('knowledgeEditor.advanced.multimodal.captionModelLabel') }}</label>
+                            <p class="desc">{{ t('knowledgeEditor.advanced.multimodal.captionModelDescription') }}</p>
+                          </div>
+                          <div class="setting-control">
+                            <ModelSelector
+                              model-type="VLLM"
+                              clearable
+                              :selected-model-id="uiState.multimodalConfig.captionModelId"
+                              :all-models="allModels"
+                              :placeholder="t('knowledgeEditor.advanced.multimodal.captionModelPlaceholder')"
+                              @update:selected-model-id="handleMultimodalCaptionChange"
+                              @add-model="handleAddVLLMModel"
+                            />
+                          </div>
+                        </div>
+                        <div v-if="uiState.multimodalConfig.enabled" class="setting-row">
+                          <div class="setting-info">
                             <label>{{ t('knowledgeEditor.advanced.multimodal.descriptionLanguageLabel') }}</label>
                             <p class="desc">{{ t('knowledgeEditor.advanced.multimodal.descriptionLanguageDescription') }}</p>
                           </div>
@@ -747,7 +781,7 @@ interface ChunkingUIConfig {
 interface UploadUIState {
   summaryEnabled: boolean
   chunkingConfig: ChunkingUIConfig
-  multimodalConfig: { enabled: boolean; vllmModelId: string; descriptionLanguage?: string; customInstructions?: string }
+  multimodalConfig: { enabled: boolean; vllmModelId: string; ocrModelId: string; captionModelId: string; descriptionLanguage?: string; customInstructions?: string }
   // The image pipeline pick and its private tunables. The pick decides the
   // legacy image_attrs_enabled switch (only smartocr turns it on), which is
   // derived at write time rather than stored.
@@ -1256,7 +1290,7 @@ function createDefaultUIState(): UploadUIState {
       languages: [],
       tableMetadataInstructions: '',
     },
-    multimodalConfig: { enabled: false, vllmModelId: '', descriptionLanguage: '', customInstructions: '' },
+    multimodalConfig: { enabled: false, vllmModelId: '', ocrModelId: '', captionModelId: '', descriptionLanguage: '', customInstructions: '' },
     imagePipeline: IMAGE_PIPELINE_DEFAULT,
     imagePipelineParams: {},
     imageVectorEnabled: false,
@@ -1310,6 +1344,8 @@ function initFromKbInfo(kb: any) {
     multimodalConfig: {
       enabled: !!kb.vlm_config?.enabled || !!inlineModelName(kb),
       vllmModelId: kb.vlm_config?.model_id || '',
+      ocrModelId: kb.vlm_config?.ocr_model_id || '',
+      captionModelId: kb.vlm_config?.caption_model_id || '',
       descriptionLanguage: kb.vlm_config?.description_language || '',
       customInstructions: kb.vlm_config?.custom_instructions || '',
     },
@@ -1382,6 +1418,8 @@ function formSettings(): KnowledgeProcessOverrides {
     vlm_config: {
       enabled: state.multimodalConfig.enabled,
       model_id: state.multimodalConfig.vllmModelId,
+      ocr_model_id: state.multimodalConfig.ocrModelId,
+      caption_model_id: state.multimodalConfig.captionModelId,
       description_language: state.multimodalConfig.descriptionLanguage,
       custom_instructions: state.multimodalConfig.customInstructions,
     },
@@ -1519,6 +1557,8 @@ function applyOverridesToState(overrides?: KnowledgeProcessOverrides | null) {
       s.multimodalConfig.vllmModelId = o.vlm_config.model_id
     }
     if (o.vlm_config.description_language != null) s.multimodalConfig.descriptionLanguage = o.vlm_config.description_language
+    if (o.vlm_config.ocr_model_id != null) s.multimodalConfig.ocrModelId = o.vlm_config.ocr_model_id
+    if (o.vlm_config.caption_model_id != null) s.multimodalConfig.captionModelId = o.vlm_config.caption_model_id
     if (o.vlm_config.custom_instructions != null) s.multimodalConfig.customInstructions = o.vlm_config.custom_instructions
   }
   if (o.enable_multimodel != null) s.multimodalConfig.enabled = o.enable_multimodel
@@ -1670,6 +1710,14 @@ const handleParserEngineRulesUpdate = (rules: Array<{
 
 const handleMultimodalVLLMChange = (modelId: string) => {
   uiState.value.multimodalConfig.vllmModelId = modelId
+}
+
+const handleMultimodalOCRChange = (modelId: string) => {
+  uiState.value.multimodalConfig.ocrModelId = modelId
+}
+
+const handleMultimodalCaptionChange = (modelId: string) => {
+  uiState.value.multimodalConfig.captionModelId = modelId
 }
 
 const handleAddVLLMModel = () => {

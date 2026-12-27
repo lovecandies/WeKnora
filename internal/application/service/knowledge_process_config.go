@@ -101,6 +101,12 @@ func ResolveProcessConfig(kb *types.KnowledgeBase, overrides *types.KnowledgePro
 		if o.DescriptionLanguage != "" {
 			cfg.DescriptionLanguage = o.DescriptionLanguage
 		}
+		if o.OCRModelID != nil {
+			cfg.OCRModelID = strings.TrimSpace(*o.OCRModelID)
+		}
+		if o.CaptionModelID != nil {
+			cfg.CaptionModelID = strings.TrimSpace(*o.CaptionModelID)
+		}
 		if o.CustomInstructions != "" {
 			cfg.CustomInstructions = o.CustomInstructions
 		}

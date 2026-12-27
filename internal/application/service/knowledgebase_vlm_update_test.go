@@ -31,6 +31,7 @@ func (m *vlmUpdateModelService) GetModelByID(_ context.Context, id string) (*typ
 func newVLMUpdateService(repo *fakeKBRepo) *knowledgeBaseService {
 	return &knowledgeBaseService{repo: repo, modelService: &vlmUpdateModelService{models: map[string]*types.Model{
 		"vlm-1":  {ID: "vlm-1", Type: types.ModelTypeVLLM},
+		"vlm-2":  {ID: "vlm-2", Type: types.ModelTypeVLLM},
 		"chat-1": {ID: "chat-1", Type: types.ModelTypeKnowledgeQA},
 		"vision-chat": {
 			ID: "vision-chat", Type: types.ModelTypeKnowledgeQA,
@@ -287,4 +288,102 @@ func TestUpdateKnowledgeBaseMixedVLMKeepsManagedModel(t *testing.T) {
 	assert.True(t, kb.VLMConfig.IsEnabled())
 	assert.Empty(t, kb.VLMConfig.ModelName)
 	assert.Empty(t, kb.VLMConfig.BaseURL)
+}
+
+func TestUpdateKnowledgeBaseAcceptsDedicatedImageModels(t *testing.T) {
+	repo := newFakeKBRepo()
+	repo.rows["kb-1"] = &types.KnowledgeBase{ID: "kb-1", TenantID: 1}
+
+	kb, err := newVLMUpdateService(repo).UpdateKnowledgeBase(context.Background(), "kb-1", "n", "d", nil,
+		&types.VLMConfig{
+			Enabled:        true,
+			ModelID:        "vlm-1",
+			OCRModelID:     "vlm-2",
+			CaptionModelID: "vision-chat",
+		})
+	require.NoError(t, err)
+	assert.Equal(t, "vlm-1", kb.VLMConfig.ModelID)
+	assert.Equal(t, "vlm-2", kb.VLMConfig.OCRModelID)
+	assert.Equal(t, "vision-chat", kb.VLMConfig.CaptionModelID)
+}
+
+func TestUpdateKnowledgeBaseRejectsInvalidDedicatedImageModels(t *testing.T) {
+	cases := []struct {
+		name    string
+		field   string
+		modelID string
+	}{
+		{name: "missing OCR model", field: "ocr_model_id", modelID: "missing"},
+		{name: "non-VLM OCR model", field: "ocr_model_id", modelID: "chat-1"},
+		{name: "missing caption model", field: "caption_model_id", modelID: "missing"},
+		{name: "non-VLM caption model", field: "caption_model_id", modelID: "chat-1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newFakeKBRepo()
+			repo.rows["kb-1"] = &types.KnowledgeBase{ID: "kb-1", TenantID: 1}
+			cfg := &types.VLMConfig{Enabled: true, ModelID: "vlm-1"}
+			if tc.field == "ocr_model_id" {
+				cfg.OCRModelID = tc.modelID
+			} else {
+				cfg.CaptionModelID = tc.modelID
+			}
+
+			_, err := newVLMUpdateService(repo).UpdateKnowledgeBase(
+				context.Background(), "kb-1", "n", "d", nil, cfg,
+			)
+
+			appErr, ok := apperrors.IsAppError(err)
+			require.True(t, ok, "error = %v, want an AppError", err)
+			assert.Equal(t, http.StatusBadRequest, appErr.HTTPCode)
+			assert.Contains(t, err.Error(), "vlm_config."+tc.field)
+			assert.False(t, repo.rows["kb-1"].VLMConfig.Enabled)
+		})
+	}
+}
+
+func TestUpdateKnowledgeBaseDisableClearsDedicatedImageModels(t *testing.T) {
+	repo := newFakeKBRepo()
+	repo.rows["kb-1"] = &types.KnowledgeBase{
+		ID: "kb-1", TenantID: 1,
+		VLMConfig: types.VLMConfig{
+			Enabled:        true,
+			ModelID:        "vlm-1",
+			OCRModelID:     "vlm-2",
+			CaptionModelID: "vlm-2",
+		},
+	}
+
+	kb, err := newVLMUpdateService(repo).UpdateKnowledgeBase(
+		context.Background(), "kb-1", "n", "d", nil, &types.VLMConfig{Enabled: false},
+	)
+	require.NoError(t, err)
+	assert.False(t, kb.VLMConfig.IsEnabled())
+	assert.Empty(t, kb.VLMConfig.ModelID)
+	assert.Empty(t, kb.VLMConfig.OCRModelID)
+	assert.Empty(t, kb.VLMConfig.CaptionModelID)
+}
+
+func TestGetVLMConfigPrefersOCRModel(t *testing.T) {
+	modelService := &vlmUpdateModelService{models: map[string]*types.Model{
+		"base-model": {ID: "base-model", Name: "base-vlm", Type: types.ModelTypeVLLM, Parameters: types.ModelParameters{BaseURL: "https://base.example"}},
+		"ocr-model":  {ID: "ocr-model", Name: "ocr-vlm", Type: types.ModelTypeVLLM, Parameters: types.ModelParameters{BaseURL: "https://ocr.example"}},
+	}}
+	svc := &knowledgeService{modelService: modelService}
+	kb := &types.KnowledgeBase{
+		VLMConfig: types.VLMConfig{Enabled: true, ModelID: "base-model", OCRModelID: "ocr-model"},
+	}
+
+	cfg, err := svc.getVLMConfig(context.Background(), kb)
+	require.NoError(t, err)
+	require.NotNil(t, cfg)
+	assert.Equal(t, "ocr-vlm", cfg.ModelName)
+	assert.Equal(t, "https://ocr.example", cfg.BaseURL)
+
+	kb.VLMConfig.OCRModelID = ""
+	cfg, err = svc.getVLMConfig(context.Background(), kb)
+	require.NoError(t, err)
+	require.NotNil(t, cfg)
+	assert.Equal(t, "base-vlm", cfg.ModelName)
+	assert.Equal(t, "https://base.example", cfg.BaseURL)
 }

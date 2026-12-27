@@ -341,6 +341,8 @@ export function createKnowledgeBase(data: {
   vlm_config?: {
     enabled: boolean;
     model_id?: string;
+    ocr_model_id?: string;
+    caption_model_id?: string;
     description_language?: string;
     custom_instructions?: string;
   };

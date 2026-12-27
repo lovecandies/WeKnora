@@ -705,6 +705,10 @@ type VLMConfig struct {
 	Enabled bool `yaml:"enabled" json:"enabled" extensions:"x-agent=vlm_enabled"`
 	// Model that writes image captions. model.list returns the ids.
 	ModelID string `yaml:"model_id" json:"model_id" extensions:"x-agent=vlm_model_id"`
+	// OCRModelID optionally routes image OCR to a dedicated VLM. Empty uses ModelID.
+	OCRModelID string `yaml:"ocr_model_id,omitempty" json:"ocr_model_id,omitempty" extensions:"x-agent=ocr_model_id"`
+	// CaptionModelID optionally routes image captions to a dedicated VLM. Empty uses ModelID.
+	CaptionModelID string `yaml:"caption_model_id,omitempty" json:"caption_model_id,omitempty" extensions:"x-agent=caption_model_id"`
 	// DescriptionLanguage is the language of generated image captions. Empty follows the document language.
 	DescriptionLanguage string `yaml:"description_language,omitempty" json:"description_language,omitempty" extensions:"x-agent=vlm_language"`
 	// CustomInstructions adds image-reading guidance. The OCR and Markdown format stay fixed.

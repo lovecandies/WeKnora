@@ -169,12 +169,16 @@ func (s *knowledgeService) getVLMConfig(ctx context.Context, kb *types.Knowledge
 		}, nil
 	}
 
-	// 新版本：未启用或无模型ID时返回nil
-	if !kb.VLMConfig.Enabled || kb.VLMConfig.ModelID == "" {
+	// 新版本：未启用或无模型ID时返回nil。OCR 专用模型优先，否则回退到默认 VLM。
+	modelID := strings.TrimSpace(kb.VLMConfig.OCRModelID)
+	if modelID == "" {
+		modelID = strings.TrimSpace(kb.VLMConfig.ModelID)
+	}
+	if !kb.VLMConfig.Enabled || modelID == "" {
 		return nil, nil
 	}
 
-	model, err := s.modelService.GetModelByID(ctx, kb.VLMConfig.ModelID)
+	model, err := s.modelService.GetModelByID(ctx, modelID)
 	if err != nil {
 		return nil, err
 	}

@@ -355,6 +355,10 @@ const resultSkippedDisabled = "skipped_disabled"
 type runContext struct {
 	payload *types.ImageMultimodalPayload
 	model   vlm.VLM
+	// captionModel and ocrModel allow routing the two image tasks to dedicated
+	// VLM models; when nil, each falls back to model.
+	captionModel vlm.VLM
+	ocrModel     vlm.VLM
 	// preprocessor straightens the page before OCR. Nil when the document
 	// service is not wired into this build — see imagePreprocessor.
 	preprocessor imagePreprocessor
@@ -517,14 +521,38 @@ func slotKey(pipelineID, key string) string { return types.SlotKey(pipelineID, k
 // passes "image_caption", the attribute-observing caption passes
 // "image_observation".
 func (r *runContext) predictCaption(ctx context.Context, prompt, purpose string) (string, error) {
-	return r.think(types.WithLLMCallMetadata(ctx, purpose, ""), prompt, r.captionThinkingKey)
+	return r.thinkWithModel(
+		types.WithLLMCallMetadata(ctx, purpose, ""), r.captionVLM(), prompt, r.captionThinkingKey,
+	)
 }
 
 // predictOCR transcribes text from an image, with the tunable the current
 // pipeline offers for it. The image_ocr purpose labels the VLM call in the
 // usage log so it can be told apart from the observation step.
 func (r *runContext) predictOCR(ctx context.Context, prompt string) (string, error) {
-	return r.think(types.WithLLMCallMetadata(ctx, "image_ocr", ""), prompt, r.ocrThinkingKey)
+	return r.thinkWithModel(
+		types.WithLLMCallMetadata(ctx, "image_ocr", ""), r.ocrVLM(), prompt, r.ocrThinkingKey,
+	)
+}
+
+func (r *runContext) captionVLM() vlm.VLM {
+	if r.captionModel != nil {
+		return r.captionModel
+	}
+	if r.ocrModel != nil {
+		return r.ocrModel
+	}
+	return r.model
+}
+
+func (r *runContext) ocrVLM() vlm.VLM {
+	if r.ocrModel != nil {
+		return r.ocrModel
+	}
+	if r.captionModel != nil {
+		return r.captionModel
+	}
+	return r.model
 }
 
 // think asks the model with the thinking switch the pipeline wired to this
@@ -543,9 +571,13 @@ func (r *runContext) predictOCR(ctx context.Context, prompt string) (string, err
 // action offer that action's switch instead (the manual pipeline offers the
 // caption's, the observing one offers its own round's).
 func (r *runContext) think(ctx context.Context, prompt, key string) (string, error) {
+	return r.thinkWithModel(ctx, r.model, prompt, key)
+}
+
+func (r *runContext) thinkWithModel(ctx context.Context, model vlm.VLM, prompt, key string) (string, error) {
 	on := r.BoolParamOr(key, false)
 	r.out[key] = on
-	return r.model.PredictWithOptions(ctx, [][]byte{r.imageBytes}, prompt,
+	return model.PredictWithOptions(ctx, [][]byte{r.imageBytes}, prompt,
 		&vlm.PredictOptions{Thinking: &on})
 }
 

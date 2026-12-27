@@ -388,6 +388,42 @@
 
             <div v-if="formData.multimodalConfig.enabled" class="setting-row">
               <div class="setting-info">
+                <label>{{ $t('knowledgeEditor.advanced.multimodal.ocrModelLabel') }}</label>
+                <p class="desc">{{ $t('knowledgeEditor.advanced.multimodal.ocrModelDescription') }}</p>
+              </div>
+              <div class="setting-control">
+                <ModelSelector
+                  model-type="VLLM"
+                  clearable
+                  :selected-model-id="formData.multimodalConfig.ocrModelId"
+                  :all-models="allModels"
+                  @update:selected-model-id="handleMultimodalOCRChange"
+                  @add-model="handleAddVLLMModel"
+                  :placeholder="$t('knowledgeEditor.advanced.multimodal.ocrModelPlaceholder')"
+                />
+              </div>
+            </div>
+
+            <div v-if="formData.multimodalConfig.enabled" class="setting-row">
+              <div class="setting-info">
+                <label>{{ $t('knowledgeEditor.advanced.multimodal.captionModelLabel') }}</label>
+                <p class="desc">{{ $t('knowledgeEditor.advanced.multimodal.captionModelDescription') }}</p>
+              </div>
+              <div class="setting-control">
+                <ModelSelector
+                  model-type="VLLM"
+                  clearable
+                  :selected-model-id="formData.multimodalConfig.captionModelId"
+                  :all-models="allModels"
+                  @update:selected-model-id="handleMultimodalCaptionChange"
+                  @add-model="handleAddVLLMModel"
+                  :placeholder="$t('knowledgeEditor.advanced.multimodal.captionModelPlaceholder')"
+                />
+              </div>
+            </div>
+
+            <div v-if="formData.multimodalConfig.enabled" class="setting-row">
+              <div class="setting-info">
                 <label>{{ $t('knowledgeEditor.advanced.multimodal.descriptionLanguageLabel') }}</label>
                 <p class="desc">{{ $t('knowledgeEditor.advanced.multimodal.descriptionLanguageDescription') }}</p>
               </div>
@@ -988,6 +1024,8 @@ const initFormData = (type: 'document' | 'faq' = 'document') => {
     multimodalConfig: {
       enabled: false,
       vllmModelId: '',
+      ocrModelId: '',
+      captionModelId: '',
       descriptionLanguage: '',
       customInstructions: ''
     },
@@ -1154,6 +1192,8 @@ const loadKBData = async (
       multimodalConfig: {
         enabled: !!kb.vlm_config?.enabled,
         vllmModelId: kb.vlm_config?.model_id || '',
+        ocrModelId: kb.vlm_config?.ocr_model_id || '',
+        captionModelId: kb.vlm_config?.caption_model_id || '',
         descriptionLanguage: kb.vlm_config?.description_language || '',
         customInstructions: kb.vlm_config?.custom_instructions || ''
       },
@@ -1357,6 +1397,8 @@ const handleParserEngineRulesUpdate = (rules: any[]) => {
 const handleMultimodalToggle = () => {
   if (formData.value && !formData.value.multimodalConfig.enabled) {
     formData.value.multimodalConfig.vllmModelId = ''
+    formData.value.multimodalConfig.ocrModelId = ''
+    formData.value.multimodalConfig.captionModelId = ''
   }
 }
 
@@ -1386,6 +1428,18 @@ const onPipelineInvalidChange = (value: boolean) => {
 const handleMultimodalVLLMChange = (modelId: string) => {
   if (formData.value) {
     formData.value.multimodalConfig.vllmModelId = modelId
+  }
+}
+
+const handleMultimodalOCRChange = (modelId: string) => {
+  if (formData.value) {
+    formData.value.multimodalConfig.ocrModelId = modelId
+  }
+}
+
+const handleMultimodalCaptionChange = (modelId: string) => {
+  if (formData.value) {
+    formData.value.multimodalConfig.captionModelId = modelId
   }
 }
 
@@ -1591,6 +1645,12 @@ const buildSubmitData = () => {
     enabled: formData.value.multimodalConfig.enabled,
     model_id: formData.value.multimodalConfig.enabled
       ? (formData.value.multimodalConfig.vllmModelId || '')
+      : '',
+    ocr_model_id: formData.value.multimodalConfig.enabled
+      ? (formData.value.multimodalConfig.ocrModelId || '')
+      : '',
+    caption_model_id: formData.value.multimodalConfig.enabled
+      ? (formData.value.multimodalConfig.captionModelId || '')
       : '',
     description_language: formData.value.multimodalConfig.descriptionLanguage || '',
     custom_instructions: formData.value.multimodalConfig.customInstructions || ''
