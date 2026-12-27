@@ -899,6 +899,40 @@ func TestUpdateIssueStatus_ScopedToKnowledgeBase(t *testing.T) {
 	require.NoError(t, repo.UpdateIssueStatus(context.Background(), "kb-a", "issue-1", "resolved"))
 }
 
+func TestUpdateIssue_ScopedToKnowledgeBase(t *testing.T) {
+	db := setupWikiPagesTestDB(t)
+	require.NoError(t, db.Create(&types.WikiPageIssue{
+		ID: "issue-1", TenantID: 7, KnowledgeBaseID: "kb-a", Slug: "page",
+		IssueType: "out_of_date", Description: "old report", Status: "pending",
+		SuspectedKnowledgeIDs: types.StringArray{"doc-1"}, ReportedBy: "agent",
+	}).Error)
+	repo := &wikiPageRepository{db: db}
+
+	err := repo.UpdateIssue(context.Background(), &types.WikiPageIssue{
+		ID: "issue-1", KnowledgeBaseID: "kb-b",
+		Description: "other kb write", ReportedBy: "attacker",
+		SuspectedKnowledgeIDs: types.StringArray{"doc-2"},
+	})
+	require.ErrorIs(t, err, ErrWikiIssueNotFound)
+
+	var stored types.WikiPageIssue
+	require.NoError(t, db.First(&stored, "id = ?", "issue-1").Error)
+	assert.Equal(t, "old report", stored.Description)
+	assert.Equal(t, "agent", stored.ReportedBy)
+	assert.Equal(t, types.StringArray{"doc-1"}, stored.SuspectedKnowledgeIDs)
+
+	require.NoError(t, repo.UpdateIssue(context.Background(), &types.WikiPageIssue{
+		ID: "issue-1", KnowledgeBaseID: "kb-a",
+		Description: "new report", ReportedBy: "agent-2",
+		SuspectedKnowledgeIDs: types.StringArray{"doc-2", "doc-3"},
+	}))
+	require.NoError(t, db.First(&stored, "id = ?", "issue-1").Error)
+	assert.Equal(t, "new report", stored.Description)
+	assert.Equal(t, "agent-2", stored.ReportedBy)
+	assert.Equal(t, types.StringArray{"doc-2", "doc-3"}, stored.SuspectedKnowledgeIDs)
+	assert.Equal(t, "pending", stored.Status)
+}
+
 func TestSearchAcross_RanksTitleAboveContentAndStaysInRequestedKBs(t *testing.T) {
 	db := setupWikiPagesTestDB(t)
 	repo := NewWikiPageRepository(db)

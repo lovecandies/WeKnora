@@ -1785,10 +1785,70 @@ func removeString(slice []string, s string) types.StringArray {
 	return result
 }
 
-// CreateIssue logs a new issue for a wiki page
+// sameWikiIssueKnowledgeIDs compares two suspected-source sets ignoring order.
+// A duplicate report may list the same documents in a different order; an
+// empty set matches another empty set, while one empty and one populated set
+// are kept distinct because we cannot tell whether they describe the same fact.
+func sameWikiIssueKnowledgeIDs(a, b types.StringArray) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	seenA := make(map[string]struct{}, len(a))
+	for _, id := range a {
+		seenA[id] = struct{}{}
+	}
+	if len(seenA) != len(a) {
+		return false
+	}
+	seenB := make(map[string]struct{}, len(b))
+	for _, id := range b {
+		seenB[id] = struct{}{}
+	}
+	if len(seenB) != len(b) {
+		return false
+	}
+	for id := range seenA {
+		if _, ok := seenB[id]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// CreateIssue logs a new issue for a wiki page, reusing a pending report for
+// the same page, issue type and suspected source set instead of stacking
+// duplicates. Independent QA sessions flagging the same stale fact therefore
+// share one ticket; a different page, issue type, source set, or a report
+// raised after the previous ticket was resolved still creates its own row.
 func (s *wikiPageService) CreateIssue(ctx context.Context, issue *types.WikiPageIssue) (*types.WikiPageIssue, error) {
 	if issue.ID == "" {
 		issue.ID = uuid.New().String()
+	}
+	if issue.Status == "" {
+		issue.Status = "pending"
+	}
+	if issue.Status == "pending" && issue.KnowledgeBaseID != "" && issue.Slug != "" {
+		existing, err := s.repo.ListIssues(ctx, issue.KnowledgeBaseID, issue.Slug, "pending")
+		if err != nil {
+			return nil, fmt.Errorf("list wiki page issues for duplicate check: %w", err)
+		}
+		for _, candidate := range existing {
+			if candidate.Status != "pending" ||
+				candidate.IssueType != issue.IssueType ||
+				!sameWikiIssueKnowledgeIDs(candidate.SuspectedKnowledgeIDs, issue.SuspectedKnowledgeIDs) {
+				continue
+			}
+			candidate.Description = issue.Description
+			candidate.SuspectedKnowledgeIDs = issue.SuspectedKnowledgeIDs
+			candidate.ReportedBy = issue.ReportedBy
+			if err := s.repo.UpdateIssue(ctx, candidate); err != nil {
+				if errors.Is(err, repository.ErrWikiIssueNotFound) {
+					continue
+				}
+				return nil, fmt.Errorf("update duplicate wiki page issue: %w", err)
+			}
+			return candidate, nil
+		}
 	}
 	if err := s.repo.CreateIssue(ctx, issue); err != nil {
 		return nil, fmt.Errorf("create wiki page issue: %w", err)

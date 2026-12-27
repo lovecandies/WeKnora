@@ -1834,6 +1834,23 @@ func (r *wikiPageRepository) CreateIssue(ctx context.Context, issue *types.WikiP
 	return r.db.WithContext(ctx).Create(issue).Error
 }
 
+// UpdateIssue rewrites the report fields of an existing issue while keeping
+// its identity and status. The knowledge base scope matches UpdateIssueStatus:
+// an issue ID alone must never let a caller rewrite another KB's ticket.
+func (r *wikiPageRepository) UpdateIssue(ctx context.Context, issue *types.WikiPageIssue) error {
+	result := r.db.WithContext(ctx).Model(&types.WikiPageIssue{}).
+		Where("id = ? AND knowledge_base_id = ?", issue.ID, issue.KnowledgeBaseID).
+		Select("description", "suspected_knowledge_ids", "reported_by").
+		Updates(issue)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrWikiIssueNotFound
+	}
+	return nil
+}
+
 func (r *wikiPageRepository) ListIssues(ctx context.Context, kbID string, slug string, status string) ([]*types.WikiPageIssue, error) {
 	query := r.db.WithContext(ctx).Where("knowledge_base_id = ?", kbID)
 	if slug != "" {
