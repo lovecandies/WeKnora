@@ -759,6 +759,8 @@ export default {
       authWaitTimeoutPlaceholder: '默认 600 秒',
       accessLevel: '执行权限上限',
       accessLevelDesc: '修改数据的工具（MCP 工具、Wiki 写入）能否直接执行：只读时不提供这类工具，修改前确认时每次先征求你同意。被标记为需要审批的 MCP 工具始终需要确认。',
+      imWriteEnabled: '允许 IM 写入',
+      imWriteEnabledDesc: '允许绑定此智能体的 IM 渠道在上方执行权限范围内使用写入工具（包括 Wiki 编辑）。IM 调用者不是空间成员，默认关闭。',
       unavailableService: '不可用服务'
     },
     agentType: {

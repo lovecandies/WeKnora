@@ -221,6 +221,11 @@ type CustomAgentConfig struct {
 	// means auto_write. The WeKnora assistant uses the workspace's assistant
 	// ceiling instead.
 	AccessLevel AssistantAccessLevel `yaml:"access_level,omitempty" json:"access_level,omitempty"`
+	// IMWriteEnabled lets runs started from IM channels bound to this agent
+	// use write tools (including Wiki edits) within AccessLevel. IM callers
+	// are not workspace members, so writes stay disabled unless an
+	// administrator explicitly opts in.
+	IMWriteEnabled bool `yaml:"im_write_enabled,omitempty" json:"im_write_enabled,omitempty"`
 
 	// ===== Skills Settings (only for smart-reasoning mode) =====
 	// Skills selection mode: "all" = all installed skills, "selected" = specific skills, "none" = no skills

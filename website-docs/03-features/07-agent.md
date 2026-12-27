@@ -104,6 +104,7 @@ smart-reasoning 下还可选**类型预设**（`Config.AgentType`，定义在 `c
 | 基础 | `context_template` / `context_template_id` | 普通模式下检索片段的拼装模板 |
 | 模型 | `model_id`、`rerank_model_id`、`temperature`、`max_completion_tokens`、`thinking`、`reasoning_effort`、`citation_enabled` | temperature<0 → 0.7；max_completion_tokens=0 使用运行时默认：quick-answer 2048、smart-reasoning 4096、绑定沙箱的 smart-reasoning 24576；绑定沙箱时显式值低于 8192 按 8192 执行；`reasoning_effort` 取 `off`/`auto`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`，设置后优先于 `thinking`（`thinking: true` 等同 `auto`），模型不支持的档位在调用时自动就近调整；两者都未设时不开启思考；单次对话可用请求字段 `reasoning_effort` 临时覆盖；citation 未设时视为 true |
 | Agent | `access_level` | 普通智能体的执行权限：read_only / confirm / auto_write，未配置时默认 auto_write；助手另受空间上限约束 |
+| Agent | `im_write_enabled` | IM 渠道绑定该智能体时是否允许使用写入工具（含 Wiki 编辑）；默认 false，开启后仍受 `access_level` 与工具白名单约束 |
 | Agent | `max_iterations` | 默认 10，负数表示不限轮数（服务层上限 100） |
 | Agent | `llm_call_timeout` | 单次模型流式调用允许连续无输出的秒数，0 用默认 120s；总时长由模型传输层控制 |
 | Agent | `allowed_tools` | 工具白名单；未设置/null 回退 DefaultAllowedTools，显式 `[]` 不选内置工具 |

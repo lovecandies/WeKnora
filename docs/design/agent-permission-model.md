@@ -93,6 +93,7 @@ MCP 注解来自外部服务，只用作默认值，规则如下：
 - 普通 Agent：Agent 配置新增执行档位上限，默认 `auto_write`；用户未选择时取该上限。因此在未调整配置的情况下，普通 Agent 的 MCP 仍只在 `RequireApproval=true`（即 `Always`）时审批，与现状一致。
 - `read_only` 在注册阶段移除写工具，包括 MCP 写工具和 Wiki 写工具；仍到达 `Decide` 的写操作（例如注册后风险变化）返回 deny，不再 ask。
 - 每个 Agent 的上限保存在 `CustomAgentConfig.AccessLevel`（空值即 `auto_write`），编辑界面可配置；内置助手使用工作空间的 `MaxAccessLevel`。
+- IM 渠道的合成调用者默认是 `viewer`；仅当绑定 Agent 显式开启 `im_write_enabled` 时提升为 `contributor`，使 Wiki 写入等工具进入注册流程，并继续受 Agent 的 `access_level` 与工具白名单约束。
 
 ### 2.3 运行模式
 

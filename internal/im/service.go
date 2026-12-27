@@ -434,9 +434,11 @@ func formatQuotedContext(quote *QuotedMessage) string {
 // user (recognised by types.IsSyntheticUserID) lets Organization-shared
 // knowledge bases be merged and resolved correctly, since the shared-KB code
 // gates on a non-empty UserID. Viewer is the least privilege sufficient to
-// retrieve shared KBs. The channel locale replaces any HTTP middleware value
-// because webhook Accept-Language belongs to the IM platform, not the writer;
-// channels without an explicit locale use the deployment default.
+// retrieve shared KBs; withIMAgentWriteAccess may elevate an explicitly
+// opted-in agent to contributor for its write tools. The channel locale
+// replaces any HTTP middleware value because webhook Accept-Language belongs
+// to the IM platform, not the writer; channels without an explicit locale use
+// the deployment default.
 func withIMIdentity(ctx context.Context, channel *IMChannel, msg *IncomingMessage) context.Context {
 	ctx = types.WithModelActivity(ctx, types.ModelActivity{
 		Source: "im", ChannelID: channel.ID, AgentID: channel.AgentID,
@@ -461,6 +463,17 @@ func withIMIdentity(ctx context.Context, channel *IMChannel, msg *IncomingMessag
 	// OAuth wait times out for every unauthorized service.
 	ctx = types.WithMCPOAuthNonInteractive(ctx)
 	return ctx
+}
+
+// withIMAgentWriteAccess elevates the synthetic IM caller from viewer to
+// contributor when the bound agent explicitly opts in to IM writes. The
+// agent's own access level and tool allowlist still decide which write tools
+// are registered and whether they run without confirmation.
+func withIMAgentWriteAccess(ctx context.Context, agent *types.CustomAgent) context.Context {
+	if agent == nil || !agent.Config.IMWriteEnabled {
+		return ctx
+	}
+	return context.WithValue(ctx, types.TenantRoleContextKey, types.TenantRoleContributor)
 }
 
 // imMCPAuthService identifies an OAuth-enabled MCP service that the IM user has
@@ -1815,6 +1828,7 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 			customAgent = agent
 		}
 	}
+	sessionCtx = withIMAgentWriteAccess(sessionCtx, customAgent)
 
 	// ── Slash-command dispatch ──
 	// Commands are handled before the QA pipeline so they respond instantly.

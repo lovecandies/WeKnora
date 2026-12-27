@@ -281,3 +281,10 @@ test('switching MCP modes still clears lists only for all and none', async t => 
     }
   }
 })
+
+test('IM write access is opt-in and exposed beside the agent access level', () => {
+  assert.match(source, /im_write_enabled: false/)
+  assert.match(source, /if \(agentData\.config\.im_write_enabled == null\) agentData\.config\.im_write_enabled = false/)
+  assert.match(source, /v-model="formData\.config\.im_write_enabled"/)
+  assert.match(source, /agentEditor\.mcp\.imWriteEnabled/)
+})

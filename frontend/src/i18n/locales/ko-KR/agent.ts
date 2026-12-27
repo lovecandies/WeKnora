@@ -759,6 +759,8 @@ export default {
       authWaitTimeoutPlaceholder: '기본 600초',
       accessLevel: '실행 권한 상한',
       accessLevelDesc: '데이터를 변경하는 도구(MCP 도구, Wiki 쓰기)를 확인 없이 실행할지 여부입니다. 읽기 전용이면 이러한 도구를 제공하지 않고, 변경 전 확인이면 매번 확인을 요청합니다. 승인이 필요하도록 표시된 MCP 도구는 항상 확인합니다.',
+      imWriteEnabled: 'IM 쓰기 허용',
+      imWriteEnabledDesc: '이 에이전트에 연결된 IM 채널이 위 실행 권한 범위 내에서 쓰기 도구(Wiki 편집 포함)를 사용할 수 있게 합니다. IM 호출자는 워크스페이스 구성원이 아니므로 기본값은 꺼짐입니다.',
       unavailableService: '사용할 수 없는 서비스'
     },
     agentType: {

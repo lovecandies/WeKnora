@@ -66,6 +66,8 @@ export interface CustomAgentConfig {
   mcp_auth_wait_timeout?: number;
   // 执行权限上限：修改数据的工具能否不经确认直接执行。未设置等同 auto_write。
   access_level?: AssistantAccessLevel;
+  // 是否允许绑定到 IM 渠道的该智能体使用写入工具（含 Wiki 编辑），默认关闭。
+  im_write_enabled?: boolean;
 
   // ===== Skills设置（仅Agent模式）=====
   // Skills选择模式：all=全部预装, selected=指定, none=不使用

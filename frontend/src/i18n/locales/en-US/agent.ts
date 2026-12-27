@@ -1967,6 +1967,8 @@ export default {
       authWaitTimeoutPlaceholder: 'Default 600 seconds',
       accessLevel: 'Access level',
       accessLevelDesc: 'Whether tools that change data (MCP tools, Wiki writes) run without asking. Read-only leaves them out; confirm asks you each time. MCP tools marked as requiring approval always ask.',
+      imWriteEnabled: 'Allow IM writes',
+      imWriteEnabledDesc: 'Let IM channels bound to this agent use write tools (including Wiki edits) within the access level above. Off by default because IM callers are not workspace members.',
       unavailableService: 'Unavailable service'
     },
     llmCallTimeout: {

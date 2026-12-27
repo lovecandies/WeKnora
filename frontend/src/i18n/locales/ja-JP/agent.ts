@@ -1967,6 +1967,8 @@ export default {
       authWaitTimeoutPlaceholder: 'デフォルト600秒',
       accessLevel: '実行権限の上限',
       accessLevelDesc: 'データを変更するツール（MCP ツール、Wiki への書き込み）を確認なしで実行できるかどうか。読み取り専用ではこれらのツールを提供せず、変更前に確認では毎回確認します。承認が必要と設定された MCP ツールは常に確認します。',
+      imWriteEnabled: 'IM からの書き込みを許可',
+      imWriteEnabledDesc: 'このエージェントに紐づく IM チャネルが、上記の実行権限の範囲内で書き込みツール（Wiki 編集を含む）を使用できるようにします。IM の呼び出し元はワークスペースのメンバーではないため、既定では無効です。',
       unavailableService: '利用できないサービス'
     },
     llmCallTimeout: {

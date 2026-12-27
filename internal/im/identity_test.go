@@ -77,3 +77,35 @@ func TestWithIMIdentityAppliesChannelLocaleAcrossTransports(t *testing.T) {
 		})
 	}
 }
+
+func TestWithIMAgentWriteAccess(t *testing.T) {
+	base := withIMIdentity(context.Background(),
+		&IMChannel{ID: "channel-1", TenantID: 42}, nil)
+
+	t.Run("default keeps viewer role", func(t *testing.T) {
+		ctx := withIMAgentWriteAccess(base, &types.CustomAgent{})
+		if role := types.TenantRoleFromContext(ctx); role != types.TenantRoleViewer {
+			t.Fatalf("TenantRole = %v, want %v", role, types.TenantRoleViewer)
+		}
+	})
+
+	t.Run("nil agent keeps viewer role", func(t *testing.T) {
+		ctx := withIMAgentWriteAccess(base, nil)
+		if role := types.TenantRoleFromContext(ctx); role != types.TenantRoleViewer {
+			t.Fatalf("TenantRole = %v, want %v", role, types.TenantRoleViewer)
+		}
+	})
+
+	t.Run("opted-in agent gets contributor role", func(t *testing.T) {
+		ctx := withIMAgentWriteAccess(base, &types.CustomAgent{
+			Config: types.CustomAgentConfig{IMWriteEnabled: true},
+		})
+		if role := types.TenantRoleFromContext(ctx); role != types.TenantRoleContributor {
+			t.Fatalf("TenantRole = %v, want %v", role, types.TenantRoleContributor)
+		}
+		caller := types.CallerFromContext(ctx)
+		if caller.Role != types.TenantRoleContributor || caller.TenantID != 42 || caller.UserID != "system-42" {
+			t.Fatalf("Caller = %#v, want contributor synthetic IM identity", caller)
+		}
+	})
+}

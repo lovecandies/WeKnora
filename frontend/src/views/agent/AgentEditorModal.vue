@@ -1319,6 +1319,17 @@
               </t-select>
             </div>
           </div>
+
+          <!-- IM 写入：IM 渠道默认只读；仅对明确开启的智能体按上述权限执行写入工具 -->
+          <div class="setting-row">
+            <div class="setting-info">
+              <label>{{ $t('agentEditor.mcp.imWriteEnabled') }}</label>
+              <p class="desc">{{ $t('agentEditor.mcp.imWriteEnabledDesc') }}</p>
+            </div>
+            <div class="setting-control">
+              <t-switch v-model="formData.config.im_write_enabled" />
+            </div>
+          </div>
         </div>
       </div>
 
@@ -2933,6 +2944,8 @@ const defaultFormData = {
     mcp_auth_wait_timeout: 600,
     // 执行权限上限，默认自动执行
     access_level: 'auto_write' as AssistantAccessLevel,
+    // 允许绑定到 IM 渠道的该智能体使用写入工具，默认关闭
+    im_write_enabled: false,
     // Skills 设置
     skills_selection_mode: 'none' as 'all' | 'selected' | 'none',
     selected_skills: [] as string[],
@@ -3687,6 +3700,7 @@ watch(() => props.visible, async (val) => {
         agentData.config.mcp_auth_wait_timeout = 600;
       }
       if (!agentData.config.access_level) agentData.config.access_level = 'auto_write';
+      if (agentData.config.im_write_enabled == null) agentData.config.im_write_enabled = false;
       if (!agentData.config.selected_skills) agentData.config.selected_skills = [];
       if (!agentData.config.supported_file_types) agentData.config.supported_file_types = [];
       if (!agentData.config.chat_parser_engine_rules) agentData.config.chat_parser_engine_rules = [];

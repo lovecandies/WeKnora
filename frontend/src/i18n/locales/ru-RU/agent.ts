@@ -759,6 +759,8 @@ export default {
       authWaitTimeoutPlaceholder: 'Default 600 seconds',
       accessLevel: 'Access level',
       accessLevelDesc: 'Whether tools that change data (MCP tools, Wiki writes) run without asking. Read-only leaves them out; confirm asks you each time. MCP tools marked as requiring approval always ask.',
+      imWriteEnabled: 'Разрешить запись из IM',
+      imWriteEnabledDesc: 'Разрешить IM-каналам, привязанным к этому агенту, использовать инструменты записи (включая редактирование Wiki) в пределах выбранного уровня доступа. По умолчанию отключено, поскольку отправители IM не являются участниками пространства.',
       unavailableService: 'Недоступный сервис'
     },
     agentType: {
