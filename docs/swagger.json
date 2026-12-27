@@ -41481,6 +41481,9 @@
         "internal_handler.GetAuthConfigResponse": {
             "type": "object",
             "properties": {
+                "bootstrap_admin_setup_required": {
+                    "type": "boolean"
+                },
                 "complex_password_enabled": {
                     "type": "boolean"
                 },

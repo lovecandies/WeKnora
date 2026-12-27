@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -16,17 +18,28 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// stubRegisterUserService is a UserService whose ONLY useful method is
-// Register; every other call panics. Using an interface embedding plus a
-// targeted override keeps the test focused on the Register handler's
-// branching logic without dragging in the entire user service surface.
+// stubRegisterUserService is a UserService whose ONLY useful methods are
+// Register and ListSystemAdmins; every other call panics. Using an interface
+// embedding plus targeted overrides keeps the test focused on the Register
+// handler's branching logic without dragging in the entire user service
+// surface.
 type stubRegisterUserService struct {
 	interfaces.UserService
-	register func(ctx context.Context, req *types.RegisterRequest) (*types.User, error)
+	register         func(ctx context.Context, req *types.RegisterRequest) (*types.User, error)
+	listSystemAdmins func(ctx context.Context, offset, limit int) ([]*types.User, int64, error)
 }
 
 func (s *stubRegisterUserService) Register(ctx context.Context, req *types.RegisterRequest) (*types.User, error) {
 	return s.register(ctx, req)
+}
+
+func (s *stubRegisterUserService) ListSystemAdmins(
+	ctx context.Context, offset, limit int,
+) ([]*types.User, int64, error) {
+	if s.listSystemAdmins != nil {
+		return s.listSystemAdmins(ctx, offset, limit)
+	}
+	return nil, 0, nil
 }
 
 // errorCapture mirrors gin's default ErrorHandler behaviour for tests:
@@ -98,6 +111,157 @@ func TestRegister_InviteOnlyRejects(t *testing.T) {
 	}
 	if called {
 		t.Fatalf("UserService.Register must not be called when invite_only blocks the request")
+	}
+}
+
+func TestRegister_InviteOnlyAllowsBootstrapAdminWhenNoAdminExists(t *testing.T) {
+	t.Setenv(service.BootstrapSystemAdminEmailEnv, "admin@example.com")
+	called := false
+	us := &stubRegisterUserService{
+		listSystemAdmins: func(context.Context, int, int) ([]*types.User, int64, error) {
+			return nil, 0, nil
+		},
+		register: func(_ context.Context, req *types.RegisterRequest) (*types.User, error) {
+			called = true
+			if !strings.EqualFold(req.Email, "admin@example.com") {
+				t.Fatalf("email = %q, want configured bootstrap admin", req.Email)
+			}
+			return &types.User{ID: "admin-1", Email: req.Email}, nil
+		},
+	}
+	h := NewAuthHandler(&config.Config{
+		Auth: &config.AuthConfig{RegistrationMode: config.AuthRegistrationModeInviteOnly},
+	}, us, nil, nil, nil)
+
+	body := validRegisterBody()
+	body["email"] = "ADMIN@Example.com"
+	w := doRegister(t, newRegisterTestRouter(h), body)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("bootstrap admin registration must succeed, got %d body=%s", w.Code, w.Body.String())
+	}
+	if !called {
+		t.Fatalf("UserService.Register should have been invoked for bootstrap admin")
+	}
+}
+
+func TestRegister_InviteOnlyRejectsNonBootstrapEmail(t *testing.T) {
+	t.Setenv(service.BootstrapSystemAdminEmailEnv, "admin@example.com")
+	called := false
+	us := &stubRegisterUserService{
+		listSystemAdmins: func(context.Context, int, int) ([]*types.User, int64, error) {
+			t.Fatal("ListSystemAdmins must not be called for a non-bootstrap email")
+			return nil, 0, nil
+		},
+		register: func(context.Context, *types.RegisterRequest) (*types.User, error) {
+			called = true
+			return &types.User{ID: "u1"}, nil
+		},
+	}
+	h := NewAuthHandler(&config.Config{
+		Auth: &config.AuthConfig{RegistrationMode: config.AuthRegistrationModeInviteOnly},
+	}, us, nil, nil, nil)
+
+	w := doRegister(t, newRegisterTestRouter(h), validRegisterBody())
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("non-bootstrap email must remain blocked, got %d body=%s", w.Code, w.Body.String())
+	}
+	if called {
+		t.Fatalf("UserService.Register must not be called for non-bootstrap email")
+	}
+}
+
+func TestRegister_InviteOnlyRejectsBootstrapAdminWhenAdminExists(t *testing.T) {
+	t.Setenv(service.BootstrapSystemAdminEmailEnv, "admin@example.com")
+	called := false
+	us := &stubRegisterUserService{
+		listSystemAdmins: func(context.Context, int, int) ([]*types.User, int64, error) {
+			return []*types.User{{ID: "existing-admin"}}, 1, nil
+		},
+		register: func(context.Context, *types.RegisterRequest) (*types.User, error) {
+			called = true
+			return &types.User{ID: "u1"}, nil
+		},
+	}
+	h := NewAuthHandler(&config.Config{
+		Auth: &config.AuthConfig{RegistrationMode: config.AuthRegistrationModeInviteOnly},
+	}, us, nil, nil, nil)
+
+	body := validRegisterBody()
+	body["email"] = "admin@example.com"
+	w := doRegister(t, newRegisterTestRouter(h), body)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("bootstrap email must be blocked once an admin exists, got %d body=%s", w.Code, w.Body.String())
+	}
+	if called {
+		t.Fatalf("UserService.Register must not be called after a system admin exists")
+	}
+}
+
+func TestRegister_InviteOnlyFailsClosedWhenAdminLookupFails(t *testing.T) {
+	t.Setenv(service.BootstrapSystemAdminEmailEnv, "admin@example.com")
+	called := false
+	us := &stubRegisterUserService{
+		listSystemAdmins: func(context.Context, int, int) ([]*types.User, int64, error) {
+			return nil, 0, errors.New("database unavailable")
+		},
+		register: func(context.Context, *types.RegisterRequest) (*types.User, error) {
+			called = true
+			return &types.User{ID: "u1"}, nil
+		},
+	}
+	h := NewAuthHandler(&config.Config{
+		Auth: &config.AuthConfig{RegistrationMode: config.AuthRegistrationModeInviteOnly},
+	}, us, nil, nil, nil)
+
+	body := validRegisterBody()
+	body["email"] = "admin@example.com"
+	w := doRegister(t, newRegisterTestRouter(h), body)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("bootstrap registration must fail closed on lookup error, got %d body=%s", w.Code, w.Body.String())
+	}
+	if called {
+		t.Fatalf("UserService.Register must not be called when admin lookup fails")
+	}
+}
+
+func TestGetAuthConfigExposesBootstrapAdminSetup(t *testing.T) {
+	t.Setenv(service.BootstrapSystemAdminEmailEnv, "admin@example.com")
+	gin.SetMode(gin.TestMode)
+	total := int64(0)
+	us := &stubRegisterUserService{
+		listSystemAdmins: func(context.Context, int, int) ([]*types.User, int64, error) {
+			return nil, total, nil
+		},
+	}
+	h := &AuthHandler{
+		configInfo: &config.Config{Auth: &config.AuthConfig{
+			RegistrationMode: config.AuthRegistrationModeInviteOnly,
+		}},
+		systemSettingSvc: &tenantPolicySettingService{},
+		userService:      us,
+	}
+	r := gin.New()
+	r.GET("/auth/config", h.GetAuthConfig)
+
+	getConfig := func() map[string]any {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/auth/config", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+		}
+		var body map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode auth config: %v body=%s", err, w.Body.String())
+		}
+		return body
+	}
+
+	if body := getConfig(); body["bootstrap_admin_setup_required"] != true {
+		t.Fatalf("bootstrap_admin_setup_required=%v, want true body=%v", body["bootstrap_admin_setup_required"], body)
+	}
+	total = 1
+	if body := getConfig(); body["bootstrap_admin_setup_required"] != false {
+		t.Fatalf("bootstrap_admin_setup_required=%v, want false when admin exists", body["bootstrap_admin_setup_required"])
 	}
 }
 

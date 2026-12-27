@@ -244,6 +244,19 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 	return user, nil
 }
 
+// BootstrapSystemAdminEmail returns the configured bootstrap system-admin
+// email (trimmed), or "" when the env var is unset.
+func BootstrapSystemAdminEmail() string {
+	return strings.TrimSpace(os.Getenv(BootstrapSystemAdminEmailEnv))
+}
+
+// IsBootstrapSystemAdminEmail reports whether email matches the configured
+// bootstrap system-admin address, case-insensitively.
+func IsBootstrapSystemAdminEmail(email string) bool {
+	bootstrapEmail := BootstrapSystemAdminEmail()
+	return bootstrapEmail != "" && strings.EqualFold(strings.TrimSpace(email), bootstrapEmail)
+}
+
 // shouldPromoteBootstrapSystemAdmin reports whether a newly registering email
 // matches BootstrapSystemAdminEmailEnv while no system admins exist yet.
 // Errors fail closed and only log a warning so registration itself is never
@@ -251,8 +264,8 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 func shouldPromoteBootstrapSystemAdmin(
 	ctx context.Context, userRepo interfaces.UserRepository, email string,
 ) bool {
-	bootstrapEmail := strings.TrimSpace(os.Getenv(BootstrapSystemAdminEmailEnv))
-	if bootstrapEmail == "" || !strings.EqualFold(strings.TrimSpace(email), bootstrapEmail) {
+	bootstrapEmail := BootstrapSystemAdminEmail()
+	if bootstrapEmail == "" || !IsBootstrapSystemAdminEmail(email) {
 		return false
 	}
 	_, total, err := userRepo.ListSystemAdmins(ctx, 0, 1)

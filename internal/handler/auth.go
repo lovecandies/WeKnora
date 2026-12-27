@@ -162,6 +162,31 @@ func (h *AuthHandler) complexPasswordEnabled(ctx context.Context) bool {
 	return service.ResolveComplexPasswordEnabled(ctx, h.configInfo, h.systemSettingSvc)
 }
 
+// bootstrapAdminSetupRequired reports whether the deployment is waiting for
+// its first system administrator. When an operator configured
+// WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL, that matching account must be allowed
+// to complete registration even if public registration is disabled, otherwise
+// a fresh deployment can end up with no way to create its first admin.
+func (h *AuthHandler) bootstrapAdminSetupRequired(ctx context.Context) bool {
+	if service.BootstrapSystemAdminEmail() == "" || h.userService == nil {
+		return false
+	}
+	_, total, err := h.userService.ListSystemAdmins(ctx, 0, 1)
+	if err != nil {
+		return false
+	}
+	return total == 0
+}
+
+// bootstrapAdminRegistrationAllowed reports whether email is the configured
+// bootstrap system-admin address and no system admin exists yet.
+func (h *AuthHandler) bootstrapAdminRegistrationAllowed(ctx context.Context, email string) bool {
+	if email == "" || !service.IsBootstrapSystemAdminEmail(email) {
+		return false
+	}
+	return h.bootstrapAdminSetupRequired(ctx)
+}
+
 func (h *SystemHandler) complexPasswordEnabled(ctx context.Context) bool {
 	return service.ResolveComplexPasswordEnabled(ctx, h.cfg, h.systemSettingSvc)
 }
@@ -182,18 +207,22 @@ func (h *AuthHandler) Register(c *gin.Context) {
 
 	logger.Info(ctx, "Start user registration")
 
-	// Only self_serve permits registration without an invitation. Resolve
-	// each request so system-settings changes take effect immediately.
-	if h.resolveRegistrationMode(ctx) != config.AuthRegistrationModeSelfServe {
-		logger.Warn(ctx, "Public registration rejected by auth.registration_mode")
-		_ = c.Error(errors.NewForbiddenError("Public registration is disabled"))
-		return
-	}
-
 	var req types.RegisterRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		logger.Error(ctx, "Failed to parse registration request parameters", err)
-		appErr := errors.NewValidationError("Invalid registration parameters").WithDetails(err.Error())
+	bindErr := c.ShouldBindJSON(&req)
+	// Only self_serve permits registration without an invitation. Resolve
+	// each request so system-settings changes take effect immediately. The
+	// one exception is the configured bootstrap admin address while no
+	// system admin exists yet: otherwise a deployment started with
+	// registration disabled has no way to create its first administrator.
+	if h.resolveRegistrationMode(ctx) != config.AuthRegistrationModeSelfServe {
+		if bindErr != nil || !h.bootstrapAdminRegistrationAllowed(ctx, req.Email) {
+			logger.Warn(ctx, "Public registration rejected by auth.registration_mode")
+			_ = c.Error(errors.NewForbiddenError("Public registration is disabled"))
+			return
+		}
+	} else if bindErr != nil {
+		logger.Error(ctx, "Failed to parse registration request parameters", bindErr)
+		appErr := errors.NewValidationError("Invalid registration parameters").WithDetails(bindErr.Error())
 		c.Error(appErr)
 		return
 	}
@@ -862,9 +891,10 @@ func (h *AuthHandler) GetAuthConfig(c *gin.Context) {
 		h.systemSettingSvc,
 	)
 	c.JSON(http.StatusOK, gin.H{
-		"success":                  true,
-		"registration_mode":        mode,
-		"complex_password_enabled": complexPasswordEnabled,
+		"success":                        true,
+		"registration_mode":              mode,
+		"complex_password_enabled":       complexPasswordEnabled,
+		"bootstrap_admin_setup_required": h.bootstrapAdminSetupRequired(c.Request.Context()),
 	})
 }
 

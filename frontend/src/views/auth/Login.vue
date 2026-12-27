@@ -418,7 +418,10 @@ const oidcEnabled = ref(false)
 const oidcProviderName = ref('')
 // Wait for configuration before showing a registration entry.
 const registrationMode = ref('')
-const registrationEnabled = computed(() => canRegister(registrationMode.value, !!inviteLookup.value))
+const bootstrapAdminSetupRequired = ref(false)
+const registrationEnabled = computed(() =>
+  canRegister(registrationMode.value, !!inviteLookup.value, bootstrapAdminSetupRequired.value),
+)
 const complexPasswordEnabled = ref(false)
 
 // invite-link state. When the URL carries ?token=xxx we resolve it to
@@ -623,9 +626,11 @@ const loadAuthConfig = async () => {
   try {
     const response = await getAuthConfig()
     registrationMode.value = response.success ? response.registration_mode : ''
+    bootstrapAdminSetupRequired.value = response.success && !!response.bootstrap_admin_setup_required
     complexPasswordEnabled.value = response.complex_password_enabled
   } catch {
     registrationMode.value = ''
+    bootstrapAdminSetupRequired.value = false
     complexPasswordEnabled.value = false
   }
 }

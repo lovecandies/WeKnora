@@ -14,3 +14,9 @@ for (const [mode, withoutInvite, withInvite] of [
     assert.equal(canRegister(mode, true), withInvite)
   })
 }
+
+test('bootstrap admin setup shows registration even when registration is disabled', () => {
+  assert.equal(canRegister('invite_only', false, true), true)
+  assert.equal(canRegister('', false, true), true)
+  assert.equal(canRegister('invite_only', false, false), false)
+})

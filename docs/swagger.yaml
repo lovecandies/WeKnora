@@ -12024,6 +12024,8 @@ definitions:
     type: object
   internal_handler.GetAuthConfigResponse:
     properties:
+      bootstrap_admin_setup_required:
+        type: boolean
       complex_password_enabled:
         type: boolean
       registration_mode:

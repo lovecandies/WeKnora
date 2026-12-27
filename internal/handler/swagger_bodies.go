@@ -21,9 +21,10 @@ type RefreshTokenResponse struct {
 
 // GetAuthConfigResponse is the JSON body written by this handler.
 type GetAuthConfigResponse struct {
-	Success                bool   `json:"success" example:"true"`
-	RegistrationMode       string `json:"registration_mode"`
-	ComplexPasswordEnabled bool   `json:"complex_password_enabled"`
+	Success                     bool   `json:"success" example:"true"`
+	RegistrationMode            string `json:"registration_mode"`
+	ComplexPasswordEnabled      bool   `json:"complex_password_enabled"`
+	BootstrapAdminSetupRequired bool   `json:"bootstrap_admin_setup_required"`
 }
 
 // ValidateTokenResponse is the JSON body written by this handler.
