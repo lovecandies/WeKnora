@@ -36,6 +36,11 @@ type fakeDockerEngine struct {
 	started     []string
 	startErr    error
 	unpaused    []string
+	paused      []string
+	pauseErr    error
+	exported    []string
+	exportBody  string
+	exportErr   error
 	removed     []string
 	removeErr   error
 	inspect     map[string]container.InspectResponse
@@ -104,11 +109,15 @@ type fakeDockerEngine struct {
 
 	images       []image.Summary
 	imagePresent map[string]bool
+	imageInspect map[string]image.InspectResponse
 	pulled       []string
+	imported     []fakeImageImport
+	importErr    error
 
 	committed          []client.ContainerCommitOptions
 	commitID           string
 	commitErr          error
+	commitErrOnce      error
 	removedImages      []string
 	removeImageOptions []client.ImageRemoveOptions
 	removeImageErr     error
@@ -122,6 +131,12 @@ func newFakeDockerEngine() *fakeDockerEngine {
 		statResult:   make(map[string]container.PathStat),
 		imagePresent: make(map[string]bool),
 	}
+}
+
+type fakeImageImport struct {
+	ref     string
+	options client.ImageImportOptions
+	data    []byte
 }
 
 var _ dockerEngineAPI = (*fakeDockerEngine)(nil)
@@ -173,11 +188,32 @@ func (f *fakeDockerEngine) ContainerUnpause(
 		found.State = &container.State{}
 	}
 	found.State.Status = "running"
+	found.State.Paused = false
 	if f.inspect == nil {
 		f.inspect = map[string]container.InspectResponse{}
 	}
 	f.inspect[id] = found
 	return client.ContainerUnpauseResult{}, nil
+}
+
+func (f *fakeDockerEngine) ContainerPause(
+	_ context.Context, id string, _ client.ContainerPauseOptions,
+) (client.ContainerPauseResult, error) {
+	f.paused = append(f.paused, id)
+	if f.pauseErr != nil {
+		return client.ContainerPauseResult{}, f.pauseErr
+	}
+	found := f.inspect[id]
+	if found.State == nil {
+		found.State = &container.State{}
+	}
+	found.State.Status = "paused"
+	found.State.Paused = true
+	if f.inspect == nil {
+		f.inspect = map[string]container.InspectResponse{}
+	}
+	f.inspect[id] = found
+	return client.ContainerPauseResult{}, nil
 }
 
 func (f *fakeDockerEngine) ContainerInspect(
@@ -215,6 +251,20 @@ func (f *fakeDockerEngine) ContainerRemove(
 ) (client.ContainerRemoveResult, error) {
 	f.removed = append(f.removed, id)
 	return client.ContainerRemoveResult{}, f.removeErr
+}
+
+func (f *fakeDockerEngine) ContainerExport(
+	_ context.Context, id string, _ client.ContainerExportOptions,
+) (client.ContainerExportResult, error) {
+	f.exported = append(f.exported, id)
+	if f.exportErr != nil {
+		return nil, f.exportErr
+	}
+	body := f.exportBody
+	if body == "" {
+		body = "flattened-container-rootfs"
+	}
+	return io.NopCloser(strings.NewReader(body)), nil
 }
 
 func (f *fakeDockerEngine) ExecCreate(
@@ -379,6 +429,9 @@ func (f *fakeDockerEngine) ContainerStatPath(
 func (f *fakeDockerEngine) ImageInspect(
 	_ context.Context, imageID string, _ ...client.ImageInspectOption,
 ) (client.ImageInspectResult, error) {
+	if info, ok := f.imageInspect[imageID]; ok {
+		return client.ImageInspectResult{InspectResponse: info}, nil
+	}
 	if f.imagePresent[imageID] {
 		return client.ImageInspectResult{}, nil
 	}
@@ -391,6 +444,21 @@ func (f *fakeDockerEngine) ImagePull(
 	f.pulled = append(f.pulled, ref)
 	f.imagePresent[ref] = true
 	return fakePullResponse{ReadCloser: io.NopCloser(strings.NewReader(`{"status":"Downloaded"}`))}, nil
+}
+
+func (f *fakeDockerEngine) ImageImport(
+	_ context.Context, source client.ImageImportSource, ref string, options client.ImageImportOptions,
+) (client.ImageImportResult, error) {
+	var data []byte
+	if source.Source != nil {
+		data, _ = io.ReadAll(source.Source)
+	}
+	f.imported = append(f.imported, fakeImageImport{ref: ref, options: options, data: data})
+	if f.importErr != nil {
+		return nil, f.importErr
+	}
+	f.imagePresent[ref] = true
+	return io.NopCloser(strings.NewReader("")), nil
 }
 
 func (f *fakeDockerEngine) ImageList(
@@ -442,6 +510,11 @@ func (f *fakeDockerEngine) ContainerCommit(
 	f.committed = append(f.committed, options)
 	if f.commitErr != nil {
 		return client.ContainerCommitResult{}, f.commitErr
+	}
+	if f.commitErrOnce != nil {
+		err := f.commitErrOnce
+		f.commitErrOnce = nil
+		return client.ContainerCommitResult{}, err
 	}
 	id := f.commitID
 	if id == "" {

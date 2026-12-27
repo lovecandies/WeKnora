@@ -39,9 +39,15 @@ type dockerEngineAPI interface {
 	ContainerUnpause(
 		ctx context.Context, containerID string, options client.ContainerUnpauseOptions,
 	) (client.ContainerUnpauseResult, error)
+	ContainerPause(
+		ctx context.Context, containerID string, options client.ContainerPauseOptions,
+	) (client.ContainerPauseResult, error)
 	ContainerInspect(
 		ctx context.Context, containerID string, options client.ContainerInspectOptions,
 	) (client.ContainerInspectResult, error)
+	ContainerExport(
+		ctx context.Context, containerID string, options client.ContainerExportOptions,
+	) (client.ContainerExportResult, error)
 	ContainerList(ctx context.Context, options client.ContainerListOptions) (client.ContainerListResult, error)
 	ContainerRemove(
 		ctx context.Context, containerID string, options client.ContainerRemoveOptions,
@@ -73,6 +79,9 @@ type dockerEngineAPI interface {
 		ctx context.Context, imageID string, opts ...client.ImageInspectOption,
 	) (client.ImageInspectResult, error)
 	ImagePull(ctx context.Context, refStr string, options client.ImagePullOptions) (client.ImagePullResponse, error)
+	ImageImport(
+		ctx context.Context, source client.ImageImportSource, ref string, options client.ImageImportOptions,
+	) (client.ImageImportResult, error)
 	ImageList(ctx context.Context, options client.ImageListOptions) (client.ImageListResult, error)
 	ImageRemove(
 		ctx context.Context, imageID string, options client.ImageRemoveOptions,

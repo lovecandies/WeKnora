@@ -3,8 +3,10 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/image"
 	"github.com/stretchr/testify/require"
 )
@@ -285,6 +287,170 @@ func TestDockerCreateDoesNotPullAMissingForkSnapshot(t *testing.T) {
 	require.True(t, IsRemoteInvalidRequest(err), err)
 	require.Empty(t, engine.pulled,
 		"a local fork commit must not be fetched from a registry")
+}
+
+func TestDockerCreateSnapshotFlattensDeepImageChain(t *testing.T) {
+	engine := newFakeDockerEngine()
+	engine.createdID = "flatten-container"
+	engine.exportBody = "flattened-tar"
+	const sourceImage = "sha256:deep-skill-image"
+	engine.imageInspect = map[string]image.InspectResponse{
+		sourceImage: {RootFS: image.RootFS{
+			Layers: make([]string, dockerSnapshotFlattenThreshold),
+		}},
+	}
+	engine.inspect["container-1"] = container.InspectResponse{
+		ID:    "container-1",
+		Image: sourceImage,
+		State: &container.State{Status: container.StateRunning, Running: true},
+		Config: &container.Config{
+			User:       "0",
+			Entrypoint: []string{"/bin/sh", "-c", "exec sleep infinity"},
+			Cmd:        []string{},
+			WorkingDir: "/workspace",
+			Env:        []string{"FOO=bar"},
+			Labels:     map[string]string{"user-label": "value"},
+		},
+	}
+	docker := newTestDockerClient(t, engine)
+
+	ref, err := docker.CreateSnapshot(context.Background(), "container-1", "weknora-sk-cfg1-g1")
+	require.NoError(t, err)
+	require.Equal(t, "weknora-skill/weknora-sk-cfg1-g1", ref.ID)
+	require.Equal(t, "weknora-skill/weknora-sk-cfg1-g1", ref.Names[0])
+
+	require.Equal(t, []string{"container-1"}, engine.exported)
+	require.Len(t, engine.imported, 1)
+	tempRef := engine.imported[0].ref
+	require.True(t, strings.HasPrefix(tempRef, dockerSnapshotTempRepo+"/"), tempRef)
+	require.Equal(t, "flattened-tar", string(engine.imported[0].data))
+
+	require.Equal(t, []string{"container-1"}, engine.paused)
+	require.Equal(t, []string{"container-1"}, engine.unpaused)
+
+	require.Len(t, engine.created, 1)
+	created := engine.created[0]
+	require.Equal(t, tempRef, created.Image)
+	require.NotNil(t, created.Config)
+	require.Equal(t, tempRef, created.Config.Image)
+	require.Equal(t, "0", created.Config.User)
+	require.Equal(t, []string{"/bin/sh", "-c", "exec sleep infinity"}, created.Config.Entrypoint)
+	require.Equal(t, []string{}, created.Config.Cmd)
+	require.Equal(t, "/workspace", created.Config.WorkingDir)
+	require.Equal(t, []string{"FOO=bar"}, created.Config.Env)
+	require.Equal(t, map[string]string{"user-label": "value"}, created.Config.Labels)
+
+	require.Len(t, engine.committed, 1)
+	require.Equal(t, "weknora-skill/weknora-sk-cfg1-g1", engine.committed[0].Reference)
+	require.Contains(t, engine.committed[0].Changes, "LABEL "+dockerSkillSnapshotLabel+"=true")
+	require.Contains(t, engine.committed[0].Changes,
+		"LABEL "+dockerSkillSnapshotSourceLabel+"=container-1")
+
+	require.Equal(t, []string{"flatten-container"}, engine.removed)
+	require.Contains(t, engine.removedImages, tempRef)
+	require.NotEmpty(t, engine.removeImageOptions)
+	require.True(t, engine.removeImageOptions[len(engine.removeImageOptions)-1].PruneChildren,
+		"retiring the temp import tag must not block on the live final snapshot image")
+}
+
+func TestDockerCreateForkSnapshotFlattensDeepImageChain(t *testing.T) {
+	engine := newFakeDockerEngine()
+	engine.createdID = "flatten-container"
+	const sourceImage = "sha256:deep-fork-image"
+	engine.imageInspect = map[string]image.InspectResponse{
+		sourceImage: {RootFS: image.RootFS{
+			Layers: make([]string, dockerSnapshotFlattenThreshold),
+		}},
+	}
+	engine.inspect["container-1"] = container.InspectResponse{
+		ID:    "container-1",
+		Image: sourceImage,
+		State: &container.State{Status: container.StateRunning, Running: true},
+	}
+	docker := newTestDockerClient(t, engine)
+
+	ref, err := docker.CreateForkSnapshot(context.Background(), "container-1", "fork-session-a-1")
+	require.NoError(t, err)
+	require.Equal(t, DockerForkSnapshotRepo+"/fork-session-a-1", ref.ID)
+	require.Len(t, engine.committed, 1)
+	require.Equal(t, DockerForkSnapshotRepo+"/fork-session-a-1", engine.committed[0].Reference)
+	require.Contains(t, engine.committed[0].Changes, "LABEL "+dockerForkSnapshotLabel+"=true")
+	require.Contains(t, engine.committed[0].Changes,
+		"LABEL "+dockerForkSnapshotSourceLabel+"=container-1")
+}
+
+func TestDockerCreateSnapshotBelowFlattenThresholdKeepsFastCommit(t *testing.T) {
+	engine := newFakeDockerEngine()
+	const sourceImage = "sha256:shallow-skill-image"
+	engine.imageInspect = map[string]image.InspectResponse{
+		sourceImage: {RootFS: image.RootFS{
+			Layers: make([]string, dockerSnapshotFlattenThreshold-1),
+		}},
+	}
+	engine.inspect["container-1"] = container.InspectResponse{
+		ID:    "container-1",
+		Image: sourceImage,
+		State: &container.State{Status: container.StateRunning, Running: true},
+	}
+	docker := newTestDockerClient(t, engine)
+
+	ref, err := docker.CreateSnapshot(context.Background(), "container-1", "weknora-sk-cfg1-g1")
+	require.NoError(t, err)
+	require.Equal(t, "weknora-skill/weknora-sk-cfg1-g1", ref.ID)
+	require.Len(t, engine.committed, 1)
+	require.Equal(t, "weknora-skill/weknora-sk-cfg1-g1", engine.committed[0].Reference)
+	require.Empty(t, engine.exported)
+	require.Empty(t, engine.imported)
+	require.Empty(t, engine.paused)
+	require.Empty(t, engine.created)
+}
+
+func TestDockerCreateSnapshotFlattensAfterMaxDepthFailure(t *testing.T) {
+	engine := newFakeDockerEngine()
+	engine.createdID = "flatten-container"
+	engine.commitErrOnce = errors.New("Error response from daemon: max depth exceeded")
+	const sourceImage = "sha256:shallow-skill-image"
+	engine.inspect["container-1"] = container.InspectResponse{
+		ID:    "container-1",
+		Image: sourceImage,
+		State: &container.State{Status: container.StateRunning, Running: true},
+	}
+	docker := newTestDockerClient(t, engine)
+
+	ref, err := docker.CreateSnapshot(context.Background(), "container-1", "weknora-sk-cfg1-g1")
+	require.NoError(t, err)
+	require.Equal(t, "weknora-skill/weknora-sk-cfg1-g1", ref.ID)
+	require.Len(t, engine.committed, 2, "first commit fails, flattened replacement commit succeeds")
+	require.Equal(t, "weknora-skill/weknora-sk-cfg1-g1", engine.committed[1].Reference)
+	require.Equal(t, []string{"container-1"}, engine.exported)
+	require.Len(t, engine.imported, 1)
+	require.Equal(t, []string{"container-1"}, engine.paused)
+	require.Equal(t, []string{"container-1"}, engine.unpaused)
+	require.Equal(t, []string{"flatten-container"}, engine.removed)
+}
+
+func TestDockerCreateSnapshotFlattenErrorUnpausesContainer(t *testing.T) {
+	engine := newFakeDockerEngine()
+	engine.exportErr = errors.New("export failed")
+	const sourceImage = "sha256:deep-skill-image"
+	engine.imageInspect = map[string]image.InspectResponse{
+		sourceImage: {RootFS: image.RootFS{
+			Layers: make([]string, dockerSnapshotFlattenThreshold),
+		}},
+	}
+	engine.inspect["container-1"] = container.InspectResponse{
+		ID:    "container-1",
+		Image: sourceImage,
+		State: &container.State{Status: container.StateRunning, Running: true},
+	}
+	docker := newTestDockerClient(t, engine)
+
+	_, err := docker.CreateSnapshot(context.Background(), "container-1", "weknora-sk-cfg1-g1")
+	require.Error(t, err)
+	require.Empty(t, engine.committed)
+	require.Equal(t, []string{"container-1"}, engine.paused)
+	require.Equal(t, []string{"container-1"}, engine.unpaused)
+	require.Empty(t, engine.created)
 }
 
 func TestDockerSanitizeImageName(t *testing.T) {

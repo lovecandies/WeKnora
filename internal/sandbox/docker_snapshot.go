@@ -2,11 +2,17 @@ package sandbox
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"strings"
 	"unicode"
 
+	"github.com/google/uuid"
+	containertypes "github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/client"
+
+	"github.com/Tencent/WeKnora/internal/logger"
 )
 
 const (
@@ -28,6 +34,17 @@ const (
 
 	dockerForkSnapshotLabel       = "com.weknora.sandbox.fork-snapshot"
 	dockerForkSnapshotSourceLabel = "com.weknora.sandbox.fork-snapshot-source"
+
+	// dockerSnapshotFlattenThreshold keeps an image chain well below the
+	// overlay2 128-layer limit. Flattening exports and imports the complete
+	// filesystem, so it is reserved for snapshots that have grown deep enough
+	// to threaten future skill operations. The rebuilt image has only a couple
+	// of layers, resetting the chain while preserving the container config.
+	dockerSnapshotFlattenThreshold = 64
+	// dockerSnapshotTempRepo names the short-lived image created while
+	// rebuilding a flattened snapshot. It is outside the snapshot namespaces
+	// and is removed after the final snapshot commit.
+	dockerSnapshotTempRepo = "weknora-snapshot-tmp"
 )
 
 // CreateSnapshot commits the container's filesystem into a tagged local image.
@@ -82,25 +99,206 @@ func (c *DockerRemoteClient) commitSnapshot(
 	if err != nil {
 		return RemoteSnapshotRef{}, err
 	}
+	changes := []string{
+		"LABEL " + label + "=true",
+		"LABEL " + sourceLabel + "=" + sandboxID,
+	}
+
+	// Every commit adds a layer on top of the container's image. Long-lived
+	// skill sandboxes eventually hit Docker overlay2's max depth (128), after
+	// which every skill operation fails permanently. Rebuild the filesystem
+	// into a flat image before that happens so the chain cannot grow without
+	// bound. The normal path stays a fast commit for shallow chains.
+	if c.shouldFlattenSnapshot(ctx, sandboxID) {
+		if err := c.flattenSnapshot(ctx, sandboxID, reference, comment, changes); err != nil {
+			return RemoteSnapshotRef{}, dockerError(op, fmt.Errorf("flatten snapshot: %w", err))
+		}
+		return dockerCommittedSnapshotRef(reference), nil
+	}
 
 	committed, err := c.api.ContainerCommit(ctx, sandboxID, client.ContainerCommitOptions{
 		Reference: reference,
 		Comment:   comment,
-		Changes: []string{
-			"LABEL " + label + "=true",
-			"LABEL " + sourceLabel + "=" + sandboxID,
-		},
+		Changes:   changes,
 	})
 	if err != nil {
+		// An older snapshot may already be at the limit (or the inspect above
+		// may have failed). Recover by flattening instead of leaving the skill
+		// impossible to update.
+		if dockerMaxDepthExceeded(err) {
+			if flattenErr := c.flattenSnapshot(ctx, sandboxID, reference, comment, changes); flattenErr == nil {
+				return dockerCommittedSnapshotRef(reference), nil
+			} else {
+				logger.Warnf(ctx, "[Docker] snapshot %s exceeded max depth and flatten failed: %v",
+					reference, flattenErr)
+			}
+		}
 		return RemoteSnapshotRef{}, dockerError(op, err)
 	}
 	if strings.TrimSpace(committed.ID) == "" {
 		return RemoteSnapshotRef{}, dockerInvalidRequest(op, "provider returned an empty snapshot ID")
 	}
-	return RemoteSnapshotRef{
-		ID:    dockerCanonicalSnapshotID(reference),
-		Names: []string{dockerCanonicalSnapshotID(reference)},
-	}, nil
+	return dockerCommittedSnapshotRef(reference), nil
+}
+
+func dockerCommittedSnapshotRef(reference string) RemoteSnapshotRef {
+	canonical := dockerCanonicalSnapshotID(reference)
+	return RemoteSnapshotRef{ID: canonical, Names: []string{canonical}}
+}
+
+func dockerMaxDepthExceeded(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "max depth exceeded")
+}
+
+func (c *DockerRemoteClient) shouldFlattenSnapshot(ctx context.Context, sandboxID string) bool {
+	inspected, err := c.api.ContainerInspect(ctx, sandboxID, client.ContainerInspectOptions{})
+	if err != nil {
+		return false
+	}
+	return c.dockerImageLayerCount(ctx, inspected.Container.Image) >= dockerSnapshotFlattenThreshold
+}
+
+func (c *DockerRemoteClient) dockerImageLayerCount(ctx context.Context, imageID string) int {
+	imageID = strings.TrimSpace(imageID)
+	if imageID == "" {
+		return 0
+	}
+	inspected, err := c.api.ImageInspect(ctx, imageID)
+	if err != nil {
+		return 0
+	}
+	return len(inspected.RootFS.Layers)
+}
+
+// flattenSnapshot rebuilds a container filesystem as a fresh image without the
+// ancestor layer chain. Docker has no squash endpoint, so export the paused
+// container's merged rootfs, import it as a single-layer image, and commit a
+// short-lived container carrying the original container configuration to the
+// final snapshot tag. The temporary container and image are cleaned up on every
+// exit path.
+func (c *DockerRemoteClient) flattenSnapshot(
+	ctx context.Context,
+	sandboxID, reference, comment string,
+	changes []string,
+) error {
+	inspected, err := c.api.ContainerInspect(ctx, sandboxID, client.ContainerInspectOptions{})
+	if err != nil {
+		return fmt.Errorf("inspect container: %w", err)
+	}
+	containerInfo := inspected.Container
+
+	pausedByUs := false
+	if state := containerInfo.State; state != nil && state.Running && !state.Paused {
+		if _, err := c.api.ContainerPause(ctx, sandboxID, client.ContainerPauseOptions{}); err != nil {
+			return fmt.Errorf("pause container: %w", err)
+		}
+		pausedByUs = true
+	}
+	unpause := func() error {
+		if !pausedByUs {
+			return nil
+		}
+		cleanupCtx, cancel := context.WithTimeout(
+			context.WithoutCancel(ctx), remoteCleanupTimeout,
+		)
+		defer cancel()
+		if _, err := c.api.ContainerUnpause(
+			cleanupCtx, sandboxID, client.ContainerUnpauseOptions{},
+		); err != nil {
+			return err
+		}
+		pausedByUs = false
+		return nil
+	}
+	defer func() {
+		if err := unpause(); err != nil {
+			logger.Warnf(ctx, "[Docker] flatten snapshot: failed to unpause container %s: %v",
+				sandboxID, err)
+		}
+	}()
+
+	tempRef := dockerSnapshotTempRepo + "/" + uuid.NewString()
+	tempContainerID := ""
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(
+			context.WithoutCancel(ctx), remoteCleanupTimeout,
+		)
+		defer cancel()
+		if tempContainerID != "" {
+			_, _ = c.api.ContainerRemove(cleanupCtx, tempContainerID,
+				client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
+		}
+		// The final snapshot is tagged; only the temporary import tag/parent
+		// should be retired. PruneChildren lets the daemon drop the now
+		// untagged import image while retaining layers the final snapshot
+		// still references.
+		_, _ = c.api.ImageRemove(cleanupCtx, tempRef, client.ImageRemoveOptions{PruneChildren: true})
+	}()
+
+	exported, err := c.api.ContainerExport(ctx, sandboxID, client.ContainerExportOptions{})
+	if err != nil {
+		return fmt.Errorf("export container: %w", err)
+	}
+	defer func() { _ = exported.Close() }()
+
+	imported, err := c.api.ImageImport(
+		ctx,
+		client.ImageImportSource{Source: exported, SourceName: "-"},
+		tempRef,
+		client.ImageImportOptions{Message: comment},
+	)
+	if err != nil {
+		return fmt.Errorf("import flattened filesystem: %w", err)
+	}
+	if imported != nil {
+		_, copyErr := io.Copy(io.Discard, imported)
+		closeErr := imported.Close()
+		if copyErr != nil {
+			return fmt.Errorf("read import response: %w", copyErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("close import response: %w", closeErr)
+		}
+	}
+	// The export stream is complete; resume the sandbox before doing the
+	// remaining image work.
+	if err := unpause(); err != nil {
+		return fmt.Errorf("unpause container: %w", err)
+	}
+
+	if _, err := c.api.ImageInspect(ctx, tempRef); err != nil {
+		return fmt.Errorf("imported snapshot image is unavailable: %w", err)
+	}
+
+	config := &containertypes.Config{Image: tempRef}
+	if containerInfo.Config != nil {
+		copied := *containerInfo.Config
+		copied.Image = tempRef
+		config = &copied
+	}
+	created, err := c.api.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Image:  tempRef,
+		Config: config,
+	})
+	if err != nil {
+		return fmt.Errorf("create snapshot config container: %w", err)
+	}
+	tempContainerID = strings.TrimSpace(created.ID)
+	if tempContainerID == "" {
+		return fmt.Errorf("create snapshot config container returned an empty ID")
+	}
+	committed, err := c.api.ContainerCommit(ctx, tempContainerID, client.ContainerCommitOptions{
+		Reference: reference,
+		Comment:   comment,
+		Changes:   changes,
+	})
+	if err != nil {
+		return fmt.Errorf("commit flattened snapshot: %w", err)
+	}
+	if strings.TrimSpace(committed.ID) == "" {
+		return fmt.Errorf("commit flattened snapshot returned an empty ID")
+	}
+	return nil
 }
 
 // DeleteSnapshot removes a committed skill image. A missing image is success:

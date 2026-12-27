@@ -60,12 +60,28 @@ func (a *dockerRPCTimeoutAPI) ContainerUnpause(
 	return a.inner.ContainerUnpause(rpcCtx, containerID, options)
 }
 
+func (a *dockerRPCTimeoutAPI) ContainerPause(
+	ctx context.Context, containerID string, options client.ContainerPauseOptions,
+) (client.ContainerPauseResult, error) {
+	rpcCtx, cancel := a.rpcCtx(ctx)
+	defer cancel()
+	return a.inner.ContainerPause(rpcCtx, containerID, options)
+}
+
 func (a *dockerRPCTimeoutAPI) ContainerInspect(
 	ctx context.Context, containerID string, options client.ContainerInspectOptions,
 ) (client.ContainerInspectResult, error) {
 	rpcCtx, cancel := a.rpcCtx(ctx)
 	defer cancel()
 	return a.inner.ContainerInspect(rpcCtx, containerID, options)
+}
+
+func (a *dockerRPCTimeoutAPI) ContainerExport(
+	ctx context.Context, containerID string, options client.ContainerExportOptions,
+) (client.ContainerExportResult, error) {
+	// Exporting a sandbox filesystem streams the whole image and can outlive
+	// the short RPC budget, just like commit and pull.
+	return a.inner.ContainerExport(ctx, containerID, options)
 }
 
 func (a *dockerRPCTimeoutAPI) ContainerList(
@@ -142,6 +158,14 @@ func (a *dockerRPCTimeoutAPI) ImagePull(
 	ctx context.Context, refStr string, options client.ImagePullOptions,
 ) (client.ImagePullResponse, error) {
 	return a.inner.ImagePull(ctx, refStr, options)
+}
+
+func (a *dockerRPCTimeoutAPI) ImageImport(
+	ctx context.Context, source client.ImageImportSource, ref string, options client.ImageImportOptions,
+) (client.ImageImportResult, error) {
+	// Importing a flattened container archive is a long streaming call; keep it
+	// on the caller's context like pull and commit.
+	return a.inner.ImageImport(ctx, source, ref, options)
 }
 
 func (a *dockerRPCTimeoutAPI) ImageList(
