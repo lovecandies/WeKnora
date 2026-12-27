@@ -615,7 +615,36 @@ func (s *knowledgeService) newPathFileServiceResolver(
 			}
 		}
 
-		return s.guardFileServiceProviderMismatch(ctx, kb, getFallback(), filePath)
+		return s.guardFileServiceProviderMismatch(ctx, kb, getFallback(), filePath,
+			func(provider string) interfaces.FileService {
+				tenant := s.resolveTenantForStorage(ctx, kbTenantID)
+				if tenant != nil && s.storageResolver != nil {
+					resolved, resolvedProvider, err := resolveCached(tenant, "", provider)
+					if err == nil && resolved != nil &&
+						(resolvedProvider == "" || resolvedProvider == provider) {
+						return resolved
+					}
+					if err != nil {
+						logger.Warnf(ctx,
+							"[storage] failed to resolve inferred provider %s from file path: %v", provider, err,
+						)
+					} else if resolved != nil {
+						logger.Warnf(ctx,
+							"[storage] resolver returned provider %s for inferred provider %s",
+							resolvedProvider, provider,
+						)
+					}
+				}
+				if tenant != nil {
+					if cfgSvc := resolveTenantCfg(tenant, provider); cfgSvc != nil {
+						return cfgSvc
+					}
+				}
+				if globalStorageProviderMatches(provider) {
+					return s.fileSvc
+				}
+				return nil
+			})
 	}
 }
 
@@ -640,6 +669,7 @@ func (s *knowledgeService) guardFileServiceProviderMismatch(
 	kb *types.KnowledgeBase,
 	svc interfaces.FileService,
 	filePath string,
+	resolveInferred func(provider string) interfaces.FileService,
 ) interfaces.FileService {
 	if filePath == "" {
 		return svc
@@ -674,9 +704,25 @@ func (s *knowledgeService) guardFileServiceProviderMismatch(
 	}
 
 	if configured != "" && configured != inferred {
+		// The path's scheme disagrees with the configured default (e.g. an
+		// s3:// path while the KB/tenant default is "local"). The scheme is
+		// authoritative for where the bytes actually live: routing by the
+		// configured default would hand an s3:// URI to the local driver,
+		// which cleans "s3://bucket/key" into "/data/files/s3:/bucket/key"
+		// and fails with ENOENT. Resolve the inferred provider instead, as
+		// this resolver's contract states.
 		logger.Warnf(ctx,
-			"[storage] FilePath format mismatch: configured=%s inferred=%s filePath=%s, using global fallback",
+			"[storage] FilePath format mismatch: configured=%s inferred=%s filePath=%s, resolving inferred provider",
 			configured, inferred, filePath,
+		)
+		if resolveInferred != nil {
+			if resolved := resolveInferred(inferred); resolved != nil {
+				return resolved
+			}
+		}
+		logger.Warnf(ctx,
+			"[storage] unable to resolve inferred provider %s for filePath=%s, using fallback",
+			inferred, filePath,
 		)
 		return s.fileSvc
 	}

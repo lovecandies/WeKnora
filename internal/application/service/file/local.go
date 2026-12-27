@@ -112,6 +112,10 @@ func (s *localFileService) SaveFile(ctx context.Context,
 func (s *localFileService) GetFile(ctx context.Context, filePath string) (io.ReadCloser, error) {
 	logger.Infof(ctx, "Getting file: %s", filePath)
 
+	if scheme := foreignProviderScheme(filePath); scheme != "" {
+		return nil, fmt.Errorf("local file service cannot read %q (non-local %s:// path)", filePath, scheme)
+	}
+
 	candidate := s.normalizePathForBase(filePath)
 	resolved, err := secutils.SafePathUnderBase(s.baseDir, candidate)
 	if err != nil {
@@ -138,9 +142,8 @@ func (s *localFileService) GetFile(ctx context.Context, filePath string) (io.Rea
 func (s *localFileService) DeleteFile(ctx context.Context, filePath string) error {
 	logger.Infof(ctx, "Deleting file: %s", filePath)
 
-	inner := trimStorageScope(strings.TrimSpace(filePath))
-	if scheme := types.ParseProviderScheme(inner); scheme != "" && scheme != "local" {
-		return fmt.Errorf("local file service cannot delete %s path", scheme)
+	if scheme := foreignProviderScheme(filePath); scheme != "" {
+		return fmt.Errorf("local file service cannot delete %q (non-local %s:// path)", filePath, scheme)
 	}
 
 	candidate := s.normalizePathForBase(filePath)
@@ -167,11 +170,15 @@ func (s *localFileService) DeleteFile(ctx context.Context, filePath string) erro
 func (s *localFileService) CopyFile(ctx context.Context,
 	srcPath string, tenantID uint64, knowledgeID string,
 ) (string, error) {
-	// Only local paths are accepted. A provider scheme other than local://
-	// (e.g. s3://, minio://) means a cross-backend copy, which this service
-	// does not support. Legacy bare/absolute paths have no scheme and pass.
-	if i := strings.Index(srcPath, "://"); i >= 0 && srcPath[:i+3] != localScheme {
-		return "", fmt.Errorf("local file service cannot copy %q: %w", srcPath, ErrCrossBackendCopy)
+	// Only local paths are accepted. Provider URIs (including legacy
+	// single-slash paths such as s3:/bucket/key) mean a cross-backend copy,
+	// which this service does not support. Legacy bare/absolute paths have no
+	// scheme and pass.
+	if scheme := foreignProviderScheme(srcPath); scheme != "" {
+		return "", fmt.Errorf(
+			"local file service cannot copy %q (non-local %s:// path): %w",
+			srcPath, scheme, ErrCrossBackendCopy,
+		)
 	}
 
 	// Validate and resolve the source path under baseDir (same guard as GetFile).
@@ -313,6 +320,20 @@ func trimStorageScope(path string) string {
 	// Skip the backend-id segment; the remainder is the provider path.
 	if i := strings.Index(rest, "/"); i >= 0 {
 		return rest[i+1:]
+	}
+	return ""
+}
+
+// foreignProviderScheme returns the provider name when filePath carries a
+// non-local provider scheme (s3://, minio://, or legacy cleaned s3:/, ...),
+// and "" otherwise. The local driver must reject such paths explicitly instead
+// of letting filepath.Clean collapse "s3://bucket/key" into "s3:/bucket/key"
+// and then join it under baseDir, which fails with a misleading ENOENT.
+func foreignProviderScheme(filePath string) string {
+	filePath = trimStorageScope(strings.TrimSpace(filePath))
+	provider := types.InferStorageFromFilePath(filePath)
+	if provider != "" && provider != "local" {
+		return provider
 	}
 	return ""
 }

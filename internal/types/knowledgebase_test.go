@@ -16,6 +16,8 @@ func TestParseProviderScheme(t *testing.T) {
 		{"cos://bucket/key", "cos"},
 		{"tos://bucket/key", "tos"},
 		{"s3://bucket/key", "s3"},
+		{"s3:/bucket/key", "s3"},
+		{"storage://backend/s3:/bucket/key", "s3"},
 		{"s3://my-bucket/weknora/123/exports/abc.png", "s3"},
 		{"https://example.com/img.png", ""},
 		{"http://localhost:9000/bucket/key", ""},
@@ -43,6 +45,9 @@ func TestInferStorageFromFilePath(t *testing.T) {
 		{"cos://bucket/key", "cos"},
 		{"tos://bucket/key", "tos"},
 		{"s3://bucket/key", "s3"},
+		{"s3:/bucket/key", "s3"},
+		{"minio:/bucket/key", "minio"},
+		{"storage://be-1/s3:/bucket/key", "s3"},
 		{"https://my-bucket.cos.ap-guangzhou.myqcloud.com/key", "cos"},
 		{"https://example.com/img.png", ""},
 		{"", ""},
@@ -53,6 +58,26 @@ func TestInferStorageFromFilePath(t *testing.T) {
 			got := InferStorageFromFilePath(tt.input)
 			if got != tt.want {
 				t.Errorf("InferStorageFromFilePath(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNormalizeStorageProviderPath(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{"s3:/bucket/key", "s3://bucket/key"},
+		{"minio:/bucket/key", "minio://bucket/key"},
+		{"storage://be-1/s3:/bucket/key", "storage://be-1/s3://bucket/key"},
+		{"s3://bucket/key", "s3://bucket/key"},
+		{"https://example.com/img.png", "https://example.com/img.png"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			if got := NormalizeStorageProviderPath(tt.input); got != tt.want {
+				t.Errorf("NormalizeStorageProviderPath(%q) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
 	}

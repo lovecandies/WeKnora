@@ -85,3 +85,27 @@ func TestNormalizePathForBase_StripsStorageBackendScope(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalRejectsForeignProviderSchemes(t *testing.T) {
+	svc := NewLocalFileService(t.TempDir(), "")
+	for _, filePath := range []string{
+		"s3://my-bucket/document.pdf",
+		"s3:/my-bucket/document.pdf",
+		"minio://my-bucket/document.pdf",
+		"storage:/be-1/s3:/my-bucket/document.pdf",
+	} {
+		t.Run(filePath, func(t *testing.T) {
+			_, err := svc.GetFile(context.Background(), filePath)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "non-local")
+
+			err = svc.DeleteFile(context.Background(), filePath)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "non-local")
+
+			_, err = svc.CopyFile(context.Background(), filePath, 7, "k")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "non-local")
+		})
+	}
+}

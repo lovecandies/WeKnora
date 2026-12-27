@@ -504,13 +504,24 @@ func (kb *KnowledgeBase) SharesStorageBackendWith(other *KnowledgeBase, defaultB
 	return kb.EffectiveStorageProvider(defaultProvider) == other.EffectiveStorageProvider(defaultProvider)
 }
 
+var storageProviderSchemes = []string{"local", "minio", "cos", "tos", "s3", "oss", "ks3", "obs", "dummy"}
+
 // InferStorageFromFilePath deduces the storage provider from a file path format.
 // Used as a safety fallback when the KB's configured provider doesn't match the data.
 // Supports provider:// scheme (local://, minio://, cos://, tos://),
 // unified /files/{provider}/... format, and legacy formats.
 func InferStorageFromFilePath(filePath string) string {
-	// Provider scheme format: provider://...
+	// Provider scheme format: provider://... (and normalized legacy s3:/...)
 	if p := ParseProviderScheme(filePath); p != "" {
+		return p
+	}
+	// Older builds ran filepath.Clean over provider:// paths, persisting a
+	// single-slash scheme such as "s3:/bucket/key". Treat it as the same
+	// provider so routing and the local-driver scheme guard stay consistent.
+	if _, inner, ok := ParseStorageBackendPath(filePath); ok {
+		filePath = inner
+	}
+	if p := legacySingleSlashProvider(filePath); p != "" {
 		return p
 	}
 	// Legacy formats
@@ -522,14 +533,50 @@ func InferStorageFromFilePath(filePath string) string {
 	}
 }
 
+// legacySingleSlashProvider recognizes the single-slash provider scheme
+// ("s3:/bucket/key", "minio:/bucket/key", ...) produced when filepath.Clean
+// collapsed a provider:// URI. Returns "" otherwise.
+func legacySingleSlashProvider(filePath string) string {
+	for _, provider := range storageProviderSchemes {
+		if strings.HasPrefix(filePath, provider+":/") && !strings.HasPrefix(filePath, provider+"://") {
+			return provider
+		}
+	}
+	return ""
+}
+
+// NormalizeStorageProviderPath restores provider URIs that were cleaned by
+// filepath.Clean in older versions (for example, "s3:/bucket/key"). A
+// storage://<backend-id>/ wrapper is preserved when present.
+func NormalizeStorageProviderPath(filePath string) string {
+	backendID, providerPath, scoped := ParseStorageBackendPath(filePath)
+	if scoped {
+		filePath = providerPath
+	}
+	normalized := filePath
+	for _, provider := range storageProviderSchemes {
+		legacyPrefix := provider + ":/"
+		if strings.HasPrefix(filePath, legacyPrefix) && !strings.HasPrefix(filePath, provider+"://") {
+			normalized = provider + "://" + strings.TrimLeft(strings.TrimPrefix(filePath, legacyPrefix), "/")
+			break
+		}
+	}
+	if scoped {
+		return BuildStorageBackendPath(backendID, normalized)
+	}
+	return normalized
+}
+
 // ParseProviderScheme extracts the provider from a provider:// scheme path.
 // e.g. "minio://bucket/key" → "minio", "local://tenant/file.pdf" → "local"
+// Legacy single-slash provider paths are normalized before parsing.
 // Returns "" if the path does not use a known provider scheme.
 func ParseProviderScheme(filePath string) string {
+	filePath = NormalizeStorageProviderPath(filePath)
 	if _, inner, ok := ParseStorageBackendPath(filePath); ok {
 		filePath = inner
 	}
-	for _, provider := range []string{"local", "minio", "cos", "tos", "s3", "oss", "ks3", "obs", "dummy"} {
+	for _, provider := range storageProviderSchemes {
 		if strings.HasPrefix(filePath, provider+"://") {
 			return provider
 		}
