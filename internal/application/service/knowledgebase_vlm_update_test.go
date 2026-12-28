@@ -366,8 +366,22 @@ func TestUpdateKnowledgeBaseDisableClearsDedicatedImageModels(t *testing.T) {
 
 func TestGetVLMConfigPrefersOCRModel(t *testing.T) {
 	modelService := &vlmUpdateModelService{models: map[string]*types.Model{
-		"base-model": {ID: "base-model", Name: "base-vlm", Type: types.ModelTypeVLLM, Parameters: types.ModelParameters{BaseURL: "https://base.example"}},
-		"ocr-model":  {ID: "ocr-model", Name: "ocr-vlm", Type: types.ModelTypeVLLM, Parameters: types.ModelParameters{BaseURL: "https://ocr.example"}},
+		"base-model": {
+			ID:   "base-model",
+			Name: "base-vlm",
+			Type: types.ModelTypeVLLM,
+			Parameters: types.ModelParameters{
+				BaseURL: "https://base.example",
+			},
+		},
+		"ocr-model": {
+			ID:   "ocr-model",
+			Name: "ocr-vlm",
+			Type: types.ModelTypeVLLM,
+			Parameters: types.ModelParameters{
+				BaseURL: "https://ocr.example",
+			},
+		},
 	}}
 	svc := &knowledgeService{modelService: modelService}
 	kb := &types.KnowledgeBase{
