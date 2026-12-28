@@ -73,9 +73,11 @@ func TestFactoryAppliesRequireMentionToAdapter(t *testing.T) {
 		RequireMention: &disabled,
 		Credentials:    im.Credentials(`{"app_id":"app","app_secret":"secret"}`),
 	}
-	adapter, stop, err := NewFactory(RegionFeishu)(context.Background(), channel, func(context.Context, *im.IncomingMessage) error {
-		return nil
-	})
+	adapter, stop, err := NewFactory(RegionFeishu)(
+		context.Background(), channel, func(context.Context, *im.IncomingMessage) error {
+			return nil
+		},
+	)
 	if err != nil {
 		t.Fatalf("NewFactory: %v", err)
 	}
