@@ -1,4 +1,4 @@
--- Migration: 000148_im_chat_session_mode
+-- Migration: 000150_im_chat_session_mode
 -- Description: Restore the user/thread IM session mode constraint
 UPDATE im_channels SET session_mode = 'user' WHERE session_mode = 'chat';
 
