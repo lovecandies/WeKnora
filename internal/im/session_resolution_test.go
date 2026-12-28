@@ -51,7 +51,12 @@ func newResolutionService(t *testing.T) *Service {
 	return &Service{db: db, sessionService: &resolutionSessionService{db: db}}
 }
 
-func resolveTestMessageInChat(t *testing.T, s *Service, platform Platform, user, chat, thread, agent, mode string) *ChannelSession {
+func resolveTestMessageInChat(
+	t *testing.T,
+	s *Service,
+	platform Platform,
+	user, chat, thread, agent, mode string,
+) *ChannelSession {
 	t.Helper()
 	cs, err := s.resolveSession(context.Background(), &IncomingMessage{
 		Platform: platform, UserID: user, ChatID: chat, ThreadID: thread, Content: "hello",

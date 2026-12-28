@@ -2484,15 +2484,24 @@ func (s *Service) resolveThreadSession(ctx context.Context, msg *IncomingMessage
 // Chat-mode mappings store an empty user_id so every participant in the same
 // chat window resolves to the same session. Direct messages (empty ChatID) fall
 // back to user-mode resolution to avoid merging unrelated DMs into one session.
-func (s *Service) resolveChatSession(ctx context.Context, msg *IncomingMessage, tenantID uint64, agentID string, imChannelID string) (*ChannelSession, error) {
+func (s *Service) resolveChatSession(
+	ctx context.Context,
+	msg *IncomingMessage,
+	tenantID uint64,
+	agentID string,
+	imChannelID string,
+) (*ChannelSession, error) {
 	if msg.ChatID == "" {
-		logger.Warnf(ctx, "[IM] Chat mode but ChatID is empty (platform=%s user=%s), falling back to user session", msg.Platform, msg.UserID)
+		logger.Warnf(ctx,
+			"[IM] Chat mode but ChatID is empty (platform=%s user=%s), falling back to user session",
+			msg.Platform, msg.UserID)
 		return s.resolveUserSession(ctx, msg, tenantID, agentID, imChannelID)
 	}
 
 	var cs ChannelSession
 	result := s.db.Where(
-		"platform = ? AND user_id = '' AND chat_id = ? AND tenant_id = ? AND agent_id = ? AND thread_id = '' AND deleted_at IS NULL",
+		"platform = ? AND user_id = '' AND chat_id = ? AND tenant_id = ? "+
+			"AND agent_id = ? AND thread_id = '' AND deleted_at IS NULL",
 		string(msg.Platform), msg.ChatID, tenantID, agentID,
 	).First(&cs)
 
@@ -2532,7 +2541,8 @@ func (s *Service) resolveChatSession(ctx context.Context, msg *IncomingMessage, 
 		}
 		var existing ChannelSession
 		if findErr := s.db.Where(
-			"platform = ? AND user_id = '' AND chat_id = ? AND tenant_id = ? AND agent_id = ? AND thread_id = '' AND deleted_at IS NULL",
+			"platform = ? AND user_id = '' AND chat_id = ? AND tenant_id = ? "+
+				"AND agent_id = ? AND thread_id = '' AND deleted_at IS NULL",
 			string(msg.Platform), msg.ChatID, tenantID, agentID,
 		).First(&existing).Error; findErr != nil {
 			return nil, fmt.Errorf("create chat session: %w (lookup fallback: %v)", err, findErr)
