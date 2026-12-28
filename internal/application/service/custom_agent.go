@@ -588,10 +588,33 @@ func (s *customAgentService) getSuggestedQuestions(
 		return nil, ErrInvalidTenantID
 	}
 
-	// Get agent configuration
+	// Get agent configuration. The starter-questions endpoint must also work
+	// for organization-shared agents (#2957): when the caller's tenant has no
+	// own copy, fall back to the share and run the KB/tag resolution below
+	// under the source tenant.
 	agent, err := s.GetAgentByID(ctx, agentID)
 	if err != nil {
-		return nil, err
+		if !includeCurated || !errors.Is(err, ErrAgentNotFound) {
+			return nil, err
+		}
+		sharedAgent, shareErr := resolveAgentForSharedRead(
+			ctx, s.agentShareRepo, s.repo.GetAgentByID, tenantID, agentID,
+		)
+		if shareErr != nil {
+			return nil, err
+		}
+		agent = sharedAgent
+		// Caller-supplied KB/knowledge/tag overrides are scoped to the caller's
+		// tenant; honoring them after switching to the source tenant would let a
+		// shared-agent caller query the owner's resources beyond the agent's
+		// configured scope. Only the agent configuration selects suggestion
+		// sources for shared agents.
+		kbIDs = nil
+		knowledgeIDs = nil
+		tagScopes = nil
+		scopeTagIDs = nil
+		ctx = context.WithValue(ctx, types.TenantIDContextKey, agent.TenantID)
+		tenantID = agent.TenantID
 	}
 
 	var curated []types.SuggestedQuestion

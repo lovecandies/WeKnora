@@ -26,10 +26,11 @@ var (
 )
 
 type embedChannelService struct {
-	repo         interfaces.EmbedChannelRepository
-	agentService interfaces.CustomAgentService
-	chunkService interfaces.ChunkService
-	redis        *redis.Client
+	repo           interfaces.EmbedChannelRepository
+	agentService   interfaces.CustomAgentService
+	chunkService   interfaces.ChunkService
+	redis          *redis.Client
+	agentShareRepo interfaces.AgentShareRepository
 }
 
 func NewEmbedChannelService(
@@ -37,12 +38,14 @@ func NewEmbedChannelService(
 	agentService interfaces.CustomAgentService,
 	chunkService interfaces.ChunkService,
 	redisClient *redis.Client,
+	agentShareRepo interfaces.AgentShareRepository,
 ) interfaces.EmbedChannelService {
 	return &embedChannelService{
-		repo:         repo,
-		agentService: agentService,
-		chunkService: chunkService,
-		redis:        redisClient,
+		repo:           repo,
+		agentService:   agentService,
+		chunkService:   chunkService,
+		redis:          redisClient,
+		agentShareRepo: agentShareRepo,
 	}
 }
 
@@ -105,9 +108,27 @@ func (s *embedChannelService) ListByAgent(
 ) ([]*types.EmbedChannel, error) {
 	agentID = strings.TrimSpace(agentID)
 	if _, err := s.ensureAgentOwned(ctx, tenantID, agentID); err != nil {
-		return nil, err
+		if !errors.Is(err, ErrAgentNotFound) && !isAppNotFound(err) {
+			return nil, err
+		}
+		// Read paths also serve organization-shared agents (#2957): when the
+		// agent is not owned by the caller's tenant, resolve it through the
+		// share and list the source tenant's channels. Mutating paths keep
+		// using ensureAgentOwned, and the handler strips publish tokens.
+		sharedAgent, shareErr := resolveAgentForSharedRead(
+			ctx, s.agentShareRepo, s.agentService.GetAgentByIDAndTenant, tenantID, agentID,
+		)
+		if shareErr != nil {
+			return nil, err
+		}
+		tenantID = sharedAgent.TenantID
 	}
 	return s.repo.ListByAgent(ctx, tenantID, agentID)
+}
+
+func isAppNotFound(err error) bool {
+	var appErr *apperrors.AppError
+	return errors.As(err, &appErr) && appErr.Code == apperrors.ErrNotFound
 }
 
 func (s *embedChannelService) ListByTenant(
