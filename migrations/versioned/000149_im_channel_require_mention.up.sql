@@ -1,4 +1,4 @@
--- Migration: 000148_im_channel_require_mention
+-- Migration: 000149_im_channel_require_mention
 -- Description: Add channel-level group @mention gate for IM channels
 
 ALTER TABLE im_channels
