@@ -43,7 +43,7 @@ func (t *KnowledgeTag) BeforeCreate(tx *gorm.DB) error {
 	if t.SeqID == 0 {
 		nextSeqID, err := nextSQLiteKnowledgeTagSeqID(tx)
 		if err != nil || nextSeqID == 0 {
-			// Older test databases may not have run migration 000062 yet.
+			// Older test databases may not have run migration 000063 yet.
 			// Self-heal the counter table and seed it from live rows so seq_id
 			// stays monotonic after the first create.
 			if ensureErr := ensureSQLiteKnowledgeTagSeqCounter(tx); ensureErr != nil {
