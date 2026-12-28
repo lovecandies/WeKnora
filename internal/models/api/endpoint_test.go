@@ -42,6 +42,24 @@ func TestEndpointRequestIdentity(t *testing.T) {
 	}
 }
 
+func TestEndpointRequestAllowsCustomAuthHeaderWhenUnset(t *testing.T) {
+	t.Setenv("SSRF_WHITELIST", "127.0.0.1")
+	ep := Endpoint{
+		Auth: BearerAuth(""),
+		Headers: map[string]string{
+			"Authorization": "Bearer custom",
+			"x-api-key":     "custom-key",
+			"Content-Type":  "text/plain",
+		},
+	}
+
+	req, _, err := ep.NewRequest(context.Background(), "http://127.0.0.1/v1/chat/completions", map[string]any{}, false)
+	require.NoError(t, err)
+	require.Equal(t, "Bearer custom", req.Header.Get("Authorization"))
+	require.Equal(t, "custom-key", req.Header.Get("x-api-key"))
+	require.Equal(t, "application/json", req.Header.Get("Content-Type"))
+}
+
 func TestDoKeepsHeadersOnHTTPError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Retry-After", "12")

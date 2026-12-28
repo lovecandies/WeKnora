@@ -37,6 +37,41 @@ func TestApplyCustomHeaders_SkipReserved(t *testing.T) {
 	}
 }
 
+func TestApplyCustomHeaders_AllowUnsetAuthHeaders(t *testing.T) {
+	req, _ := http.NewRequest("GET", "https://example.com", nil)
+	req.Header.Set("Content-Type", "application/json")
+
+	ApplyCustomHeaders(req, map[string]string{
+		"Authorization":  "Bearer custom",
+		"api-key":        "custom-azure-key",
+		"x-api-key":      "custom-anthropic-key",
+		"x-goog-api-key": "custom-google-key",
+		"Content-Type":   "text/plain",
+	})
+
+	if got := req.Header.Get("Authorization"); got != "Bearer custom" {
+		t.Fatalf("authorization not applied: %q", got)
+	}
+	if got := req.Header.Get("api-key"); got != "custom-azure-key" {
+		t.Fatalf("api-key not applied: %q", got)
+	}
+	if got := req.Header.Get("x-api-key"); got != "custom-anthropic-key" {
+		t.Fatalf("x-api-key not applied: %q", got)
+	}
+	if got := req.Header.Get("x-goog-api-key"); got != "custom-google-key" {
+		t.Fatalf("x-goog-api-key not applied: %q", got)
+	}
+	if got := req.Header.Get("Content-Type"); got != "application/json" {
+		t.Fatalf("content-type overwritten: %q", got)
+	}
+
+	reqWithoutContentType, _ := http.NewRequest("GET", "https://example.com", nil)
+	ApplyCustomHeaders(reqWithoutContentType, map[string]string{"Content-Type": "text/plain"})
+	if got := reqWithoutContentType.Header.Get("Content-Type"); got != "" {
+		t.Fatalf("content-type should stay reserved: %q", got)
+	}
+}
+
 func TestApplyCustomHeaders_NilSafe(t *testing.T) {
 	ApplyCustomHeaders(nil, map[string]string{"x": "y"})
 	req, _ := http.NewRequest("GET", "https://example.com", nil)
