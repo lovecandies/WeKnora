@@ -250,6 +250,21 @@ export default {
           purgeArchivedConfirm: 'このキューから失敗レコード{count}件をまとめて削除します。キュー内の失敗タスクのみを削除するもので、実行中や保留中のタスクには影響せず、すでに失敗したドキュメントの業務ステータスも戻りません。削除しますか？',
           purgeArchivedSuccess: '失敗したタスク{count}件を削除しました',
           purgeArchivedError: '失敗したタスクの削除に失敗しました',
+          batch: {
+            filterPlaceholder: '完全一致の ID',
+            scopeHint: 'フィルターはナレッジベースとドキュメント ID に完全一致します。安全にキャンセルできる読み込み済みの保留タスクを最大 200 件選択できます。',
+            selectLoaded: '読み込み済みを選択（{count}）',
+            cancelSelected: '選択をキャンセル（{count}）',
+            confirm: '選択した {count} 件の保留タスクをキャンセルしますか？ビジネスキャンセルは同じドキュメントの関連タスクも停止します。',
+            selectTask: 'タスク {id} を選択',
+            noMatches: '現在のフィルターに一致する読み込み済みタスクはありません',
+            results: '一括結果',
+            cancelled: 'キャンセル済み',
+            skipped: 'スキップ',
+            failed: '失敗',
+            summary: 'キャンセル {cancelled}、スキップ {skipped}、失敗 {failed}',
+            error: '一括キャンセルに失敗しました'
+          },
           stateFilter: 'タスク状態で絞り込み',
           states: {
             active: '実行中',

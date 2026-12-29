@@ -335,6 +335,7 @@
             class="rq-task-state-option"
             :class="{ 'is-active': taskState === state }"
             :aria-selected="taskState === state"
+            :disabled="batchCancelling"
             @click="selectTaskState(state)"
           >
             <span class="rq-task-state-option__label">{{ taskStateLabel(state) }}</span>
@@ -347,6 +348,61 @@
           </button>
         </div>
         <p class="rq-failed-guide-desc">{{ taskStateGuide }}</p>
+        <div v-if="taskState === 'pending'" class="rq-batch-controls">
+          <div class="rq-batch-filters">
+            <label>
+              <span>{{ t('system.globalSettings.runtime.tasks.knowledgeBaseLabel') }}</span>
+              <t-input
+                v-model="batchKBFilter"
+                :disabled="batchCancelling"
+                clearable
+                :placeholder="t('system.globalSettings.runtime.tasks.batch.filterPlaceholder')"
+              />
+            </label>
+            <label>
+              <span>{{ t('system.globalSettings.runtime.tasks.knowledgeLabel') }}</span>
+              <t-input
+                v-model="batchDocumentFilter"
+                :disabled="batchCancelling"
+                clearable
+                :placeholder="t('system.globalSettings.runtime.tasks.batch.filterPlaceholder')"
+              />
+            </label>
+          </div>
+          <p class="rq-failed-guide-desc">{{ t('system.globalSettings.runtime.tasks.batch.scopeHint') }}</p>
+          <div class="rq-batch-actions">
+            <t-button
+              size="small"
+              variant="outline"
+              :disabled="batchBusy || selectableTasks.length === 0"
+              @click="selectLoadedPendingTasks"
+            >
+              {{ t('system.globalSettings.runtime.tasks.batch.selectLoaded', { count: selectableTasks.length }) }}
+            </t-button>
+            <t-popconfirm
+              theme="danger"
+              :content="t('system.globalSettings.runtime.tasks.batch.confirm', { count: selectedPendingIDs.length })"
+              @confirm="cancelSelectedPendingTasks"
+            >
+              <t-button
+                size="small"
+                theme="danger"
+                :loading="batchCancelling"
+                :disabled="batchBusy || selectedPendingIDs.length === 0"
+              >
+                {{ t('system.globalSettings.runtime.tasks.batch.cancelSelected', { count: selectedPendingIDs.length }) }}
+              </t-button>
+            </t-popconfirm>
+          </div>
+        </div>
+        <details v-if="batchResults.length > 0" class="rq-batch-results">
+          <summary>{{ t('system.globalSettings.runtime.tasks.batch.results') }}</summary>
+          <ul>
+            <li v-for="result in batchResults" :key="result.task_id">
+              {{ result.task_id }} — {{ t(`system.globalSettings.runtime.tasks.batch.${result.status}`) }}
+            </li>
+          </ul>
+        </details>
       </section>
 
       <section class="setting-drawer__section">
@@ -366,7 +422,7 @@
                 size="small"
                 theme="danger"
                 :loading="purging"
-                :disabled="Boolean(taskActionID)"
+                :disabled="Boolean(taskActionID) || batchCancelling"
               >
                 <template #icon><t-icon name="clear" /></template>
                 {{ t('system.globalSettings.runtime.tasks.purgeArchived') }}
@@ -376,6 +432,7 @@
               variant="text"
               size="small"
               :loading="tasksLoading && !tasksLoadingMore"
+              :disabled="batchCancelling"
               @click="reloadRuntimeTasks"
             >
               <template #icon><t-icon name="refresh" /></template>
@@ -395,15 +452,26 @@
           </t-button>
         </div>
         <t-empty
-          v-else-if="tasks.length === 0"
-          :description="t('system.globalSettings.runtime.tasks.empty', { state: taskStateLabel(taskState) })"
+          v-else-if="filteredTasks.length === 0"
+          :description="tasks.length > 0
+            ? t('system.globalSettings.runtime.tasks.batch.noMatches')
+            : t('system.globalSettings.runtime.tasks.empty', { state: taskStateLabel(taskState) })"
         />
         <div v-else class="rq-failed-list-panel">
           <article
-            v-for="task in tasks"
+            v-for="task in filteredTasks"
             :key="task.id"
             class="rq-failed-row"
           >
+            <input
+              v-if="taskState === 'pending' && canSelectPendingTask(task)"
+              type="checkbox"
+              class="rq-batch-checkbox"
+              :checked="selectedTaskIDs.includes(task.id)"
+              :aria-label="t('system.globalSettings.runtime.tasks.batch.selectTask', { id: task.id })"
+              :disabled="batchBusy || (!selectedTaskIDs.includes(task.id) && selectedPendingIDs.length >= MAX_PENDING_TASK_SELECTION)"
+              @change="togglePendingTask(task.id, $event)"
+            />
             <div class="rq-failed-row-content">
               <div class="rq-failed-row-summary">
                 <span class="rq-failed-row-type">{{ runtimeTaskTypeLabel(task.type) }}</span>
@@ -446,7 +514,7 @@
                   :title="t('system.globalSettings.runtime.tasks.cancel')"
                   :aria-label="t('system.globalSettings.runtime.tasks.cancel')"
                   :loading="taskActionID === task.id && taskAction === 'cancel'"
-                  :disabled="Boolean(taskActionID)"
+                  :disabled="Boolean(taskActionID) || batchCancelling"
                 ><t-icon name="close-circle" /></t-button>
               </t-popconfirm>
               <t-popconfirm
@@ -463,7 +531,7 @@
                   :title="t('system.globalSettings.runtime.tasks.runNow')"
                   :aria-label="t('system.globalSettings.runtime.tasks.runNow')"
                   :loading="taskActionID === task.id && taskAction === 'run_now'"
-                  :disabled="Boolean(taskActionID)"
+                  :disabled="Boolean(taskActionID) || batchCancelling"
                 >
                   <t-icon name="refresh" />
                 </t-button>
@@ -483,7 +551,7 @@
                   :title="t('system.globalSettings.runtime.tasks.deleteRecord')"
                   :aria-label="t('system.globalSettings.runtime.tasks.deleteRecord')"
                   :loading="taskActionID === task.id && taskAction === 'delete'"
-                  :disabled="Boolean(taskActionID)"
+                  :disabled="Boolean(taskActionID) || batchCancelling"
                 >
                   <t-icon name="delete" />
                 </t-button>
@@ -510,12 +578,23 @@
               variant="outline"
               block
               :loading="tasksLoadingMore"
+              :disabled="batchCancelling"
               @click="loadMoreRuntimeTasks"
             >
               {{ t('system.globalSettings.runtime.tasks.loadMore') }}
             </t-button>
           </div>
         </div>
+        <t-button
+          v-if="tasks.length > 0 && filteredTasks.length === 0 && tasksHasMore"
+          size="small"
+          variant="outline"
+          :loading="tasksLoadingMore"
+          :disabled="batchCancelling"
+          @click="loadMoreRuntimeTasks"
+        >
+          {{ t('system.globalSettings.runtime.tasks.loadMore') }}
+        </t-button>
       </section>
     </SettingDrawer>
     </div>
@@ -530,6 +609,13 @@ import SettingDrawer from '@/components/settings/SettingDrawer.vue'
 import DocumentProgress from './DocumentProgress.vue'
 import { mergeRuntimeTaskPage } from './runtimeTaskPagination'
 import {
+  MAX_PENDING_TASK_SELECTION,
+  canSelectPendingTask,
+  matchesPendingTaskScope,
+  selectedPendingTaskIDs,
+} from './runtimeTaskSelection'
+import {
+  batchCancelRuntimeTasks,
   getRuntimeTasks,
   getRuntimeQueues,
   mutateRuntimeTask,
@@ -538,6 +624,7 @@ import {
   type QueueStat,
   type RuntimeTask,
   type RuntimeTaskAction,
+  type RuntimeTaskCancellationResult,
   type RuntimeTaskState,
   type RuntimeWorkerPool,
 } from '@/api/system'
@@ -577,6 +664,23 @@ const tasksSentinelRef = ref<HTMLElement | null>(null)
 const taskActionID = ref('')
 const taskAction = ref<RuntimeTaskAction | ''>('')
 const purging = ref(false)
+const selectedTaskIDs = ref<string[]>([])
+const batchKBFilter = ref('')
+const batchDocumentFilter = ref('')
+const batchCancelling = ref(false)
+const batchResults = ref<RuntimeTaskCancellationResult[]>([])
+const batchBusy = computed(() =>
+  batchCancelling.value
+  || purging.value
+  || Boolean(taskActionID.value)
+  || tasksLoading.value)
+const filteredTasks = computed(() => taskState.value === 'pending'
+  ? tasks.value.filter(task => matchesPendingTaskScope(
+    task, batchKBFilter.value, batchDocumentFilter.value))
+  : tasks.value)
+const selectableTasks = computed(() => filteredTasks.value.filter(canSelectPendingTask))
+const selectedPendingIDs = computed(() =>
+  selectedPendingTaskIDs(filteredTasks.value, selectedTaskIDs.value))
 
 const TASK_PAGE_SIZE = 20
 const taskStates: RuntimeTaskState[] = ['active', 'pending', 'scheduled', 'retry', 'archived', 'completed']
@@ -605,6 +709,7 @@ const runtimeTaskTypeKeys: Record<string, string> = {
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let tasksScrollObserver: IntersectionObserver | null = null
 let tasksRequestID = 0
+let batchViewVersion = 0
 
 const columns = computed(() => [
   { colKey: 'name', title: t('system.globalSettings.runtime.columns.queue'), minWidth: 188 },
@@ -806,6 +911,7 @@ async function fetchRuntimeTasks(reset: boolean) {
   const requestID = ++tasksRequestID
   const cursor = reset ? '' : tasksCursor.value
   if (reset) {
+    selectedTaskIDs.value = []
     tasksCursor.value = ''
     tasksHasMore.value = false
     tasks.value = []
@@ -867,6 +973,11 @@ function attachTasksScrollObserver() {
 }
 
 function openRuntimeTasks(row: QueueStat, state: RuntimeTaskState) {
+  if (batchCancelling.value) return
+  batchViewVersion++
+  batchResults.value = []
+  batchKBFilter.value = ''
+  batchDocumentFilter.value = ''
   taskQueue.value = row
   taskState.value = state
   taskDrawerVisible.value = true
@@ -874,7 +985,8 @@ function openRuntimeTasks(row: QueueStat, state: RuntimeTaskState) {
 }
 
 function selectTaskState(state: RuntimeTaskState) {
-  if (taskState.value === state) return
+  if (taskState.value === state || batchCancelling.value) return
+  batchResults.value = []
   taskState.value = state
   void fetchRuntimeTasks(true)
 }
@@ -884,13 +996,13 @@ function reloadRuntimeTasks() {
 }
 
 function loadMoreRuntimeTasks() {
-  if (tasksLoading.value || tasksLoadingMore.value || !tasksHasMore.value) return
+  if (batchCancelling.value || tasksLoading.value || tasksLoadingMore.value || !tasksHasMore.value) return
   return fetchRuntimeTasks(false)
 }
 
 async function runTaskAction(task: RuntimeTask, action: RuntimeTaskAction) {
   const queue = taskQueue.value?.name
-  if (!queue) return
+  if (!queue || batchCancelling.value || taskActionID.value) return
   taskActionID.value = task.id
   taskAction.value = action
   try {
@@ -906,9 +1018,57 @@ async function runTaskAction(task: RuntimeTask, action: RuntimeTaskAction) {
   }
 }
 
+function togglePendingTask(id: string, event: Event) {
+  if (batchBusy.value) return
+  const checked = (event.target as HTMLInputElement).checked
+  const next = checked
+    ? [...new Set([...selectedTaskIDs.value, id])]
+    : selectedTaskIDs.value.filter(value => value !== id)
+  selectedTaskIDs.value = next.slice(0, MAX_PENDING_TASK_SELECTION)
+}
+
+function selectLoadedPendingTasks() {
+  if (batchBusy.value) return
+  selectedTaskIDs.value = selectableTasks.value
+    .slice(0, MAX_PENDING_TASK_SELECTION)
+    .map(task => task.id)
+}
+
+async function cancelSelectedPendingTasks() {
+  const queue = taskQueue.value?.name
+  const ids = [...selectedPendingIDs.value]
+  if (!queue || batchBusy.value || taskState.value !== 'pending' || ids.length === 0) return
+  batchCancelling.value = true
+  const viewVersion = batchViewVersion
+  batchResults.value = []
+  try {
+    const response = await batchCancelRuntimeTasks(queue, {
+      task_ids: ids,
+      ...(batchKBFilter.value.trim() ? { knowledge_base_id: batchKBFilter.value.trim() } : {}),
+      ...(batchDocumentFilter.value.trim() ? { knowledge_id: batchDocumentFilter.value.trim() } : {}),
+    })
+    if (viewVersion !== batchViewVersion || !taskDrawerVisible.value || taskQueue.value?.name !== queue) return
+    batchResults.value = response.results
+    const summary = t('system.globalSettings.runtime.tasks.batch.summary', {
+      cancelled: response.cancelled,
+      skipped: response.skipped,
+      failed: response.failed,
+    })
+    if (response.failed > 0) MessagePlugin.warning(summary)
+    else MessagePlugin.success(summary)
+    await Promise.all([reloadRuntimeTasks(), load(false)])
+    taskQueue.value = queues.value.find((item) => item.name === queue) ?? taskQueue.value
+  } catch (err: any) {
+    if (viewVersion !== batchViewVersion) return
+    MessagePlugin.error(err?.message || t('system.globalSettings.runtime.tasks.batch.error'))
+  } finally {
+    batchCancelling.value = false
+  }
+}
+
 async function purgeArchivedTasks() {
   const queue = taskQueue.value?.name
-  if (!queue || purging.value) return
+  if (!queue || purging.value || batchCancelling.value) return
   purging.value = true
   try {
     const { deleted } = await purgeArchivedRuntimeTasks(queue)
@@ -988,8 +1148,16 @@ watch(autoRefresh, (on) => {
   else stopPolling()
 })
 
+watch([batchKBFilter, batchDocumentFilter], () => {
+  selectedTaskIDs.value = []
+  batchResults.value = []
+})
+
 watch(taskDrawerVisible, async (open) => {
   if (!open) {
+    batchViewVersion++
+    selectedTaskIDs.value = []
+    batchResults.value = []
     detachTasksScrollObserver()
     return
   }
@@ -1009,6 +1177,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  batchViewVersion++
   stopPolling()
   detachTasksScrollObserver()
 })
@@ -1565,6 +1734,56 @@ onUnmounted(() => {
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+}
+
+.rq-batch-controls {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-lg);
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+.rq-batch-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+
+  label span {
+    display: block;
+    margin-bottom: 6px;
+    color: var(--td-text-color-secondary);
+    font-size: var(--app-text-sm);
+  }
+}
+
+.rq-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rq-batch-checkbox {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 2px 10px 0 0;
+  accent-color: var(--td-brand-color);
+}
+
+.rq-batch-results {
+  margin-top: 10px;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+
+  summary {
+    cursor: pointer;
+  }
+
+  ul {
+    margin: 8px 0 0;
+    padding-left: 18px;
+  }
 }
 
 .rq-failed-loading {

@@ -472,6 +472,21 @@ export default {
           purgeArchivedConfirm: '将从当前队列一次性移除全部 {count} 条失败记录，仅清理队列里的失败任务，不影响运行中或排队中的任务，也不会回滚已失败文档的业务状态。确认清除？',
           purgeArchivedSuccess: '已清除 {count} 条失败任务',
           purgeArchivedError: '清除失败任务失败',
+          batch: {
+            filterPlaceholder: '精确 ID',
+            scopeHint: '筛选条件精确匹配知识库和文档 ID；最多可选择 200 个已加载且可安全终止的排队中任务。',
+            selectLoaded: '选择已加载（{count}）',
+            cancelSelected: '终止所选（{count}）',
+            confirm: '终止所选的 {count} 个排队中任务？业务终止操作也会停止同一文档的相关任务。',
+            selectTask: '选择任务 {id}',
+            noMatches: '没有已加载任务匹配当前筛选条件',
+            results: '批量结果',
+            cancelled: '已终止',
+            skipped: '已跳过',
+            failed: '失败',
+            summary: '已终止 {cancelled}，已跳过 {skipped}，失败 {failed}',
+            error: '批量终止任务失败'
+          },
           stateFilter: '按任务状态筛选',
           actionError: {
             cancel: '终止任务失败',

@@ -70,6 +70,10 @@ func TestPlatformControlPlaneRoutesDeclarePlatformCapabilities(t *testing.T) {
 			http.MethodPost, "/api/v1/system/admin/runtime/documents/wiki-start",
 			types.APIKeyCapabilitySystemRuntimeManage,
 		},
+		{
+			http.MethodPost, "/api/v1/system/admin/runtime/queues/:queue/tasks/batch-cancel",
+			types.APIKeyCapabilitySystemRuntimeManage,
+		},
 		{http.MethodPost, "/api/v1/system/admin/runtime/queues/:queue/tasks/:task_id/actions/:action", types.APIKeyCapabilitySystemRuntimeManage},
 		{http.MethodDelete, "/api/v1/system/admin/runtime/queues/:queue/archived", types.APIKeyCapabilitySystemRuntimeManage},
 	}

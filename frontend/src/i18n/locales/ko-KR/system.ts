@@ -472,6 +472,21 @@ export default {
           purgeArchivedConfirm: '현재 큐의 실패 기록 {count}건을 한 번에 제거합니다. 큐의 실패 작업만 정리하며 실행 중이거나 대기 중인 작업에는 영향이 없고, 이미 실패한 문서의 비즈니스 상태도 되돌리지 않습니다. 지울까요?',
           purgeArchivedSuccess: '실패 작업 {count}건을 지웠습니다',
           purgeArchivedError: '실패 작업을 지우지 못했습니다',
+          batch: {
+            filterPlaceholder: '정확한 ID',
+            scopeHint: '필터는 지식 베이스와 문서 ID에 정확히 일치합니다. 안전하게 취소할 수 있는 로드된 대기 중 작업을 최대 200개까지 선택할 수 있습니다.',
+            selectLoaded: '로드된 항목 선택({count})',
+            cancelSelected: '선택 취소({count})',
+            confirm: '선택한 대기 중 작업 {count}개를 취소할까요? 비즈니스 취소는 같은 문서의 관련 작업도 중지합니다.',
+            selectTask: '작업 {id} 선택',
+            noMatches: '현재 필터에 일치하는 로드된 작업이 없습니다',
+            results: '일괄 결과',
+            cancelled: '취소됨',
+            skipped: '건너뜀',
+            failed: '실패',
+            summary: '취소 {cancelled}, 건너뜀 {skipped}, 실패 {failed}',
+            error: '일괄 취소하지 못했습니다'
+          },
           stateFilter: '작업 상태별 필터',
           actionError: {
             cancel: '작업을 취소하지 못했습니다',

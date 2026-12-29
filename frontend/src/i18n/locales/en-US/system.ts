@@ -250,6 +250,21 @@ export default {
           purgeArchivedConfirm: 'Remove all {count} failed records from this queue at once. This only clears failed tasks in the queue — it does not affect running or pending tasks, nor does it roll back the business status of documents that already failed. Clear them?',
           purgeArchivedSuccess: 'Cleared {count} failed tasks',
           purgeArchivedError: 'Failed to clear failed tasks',
+          batch: {
+            filterPlaceholder: 'Exact ID',
+            scopeHint: 'Filters match exact knowledge base and document IDs. Select up to 200 loaded pending tasks that can be cancelled safely.',
+            selectLoaded: 'Select loaded ({count})',
+            cancelSelected: 'Cancel selected ({count})',
+            confirm: 'Cancel {count} selected pending tasks? Business cancellation also stops related tasks for the same documents.',
+            selectTask: 'Select task {id}',
+            noMatches: 'No loaded tasks match these filters',
+            results: 'Batch results',
+            cancelled: 'Cancelled',
+            skipped: 'Skipped',
+            failed: 'Failed',
+            summary: 'Cancelled {cancelled}, skipped {skipped}, failed {failed}',
+            error: 'Batch cancellation failed'
+          },
           stateFilter: 'Filter by task state',
           states: {
             active: 'Active',

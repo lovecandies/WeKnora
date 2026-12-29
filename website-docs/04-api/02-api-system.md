@@ -264,6 +264,18 @@ curl -X POST $BASE/api/v1/system/admin/runtime/queues/default/tasks/t-1/actions/
   -H "Authorization: Bearer $TOKEN"
 ```
 
+### POST /api/v1/system/admin/runtime/queues/:queue/tasks/batch-cancel
+
+用途：批量终止当前队列中已加载且可安全取消的排队任务（平台 key 需 `system_runtime_manage`）。请求体 `{"task_ids":["t-1"],"knowledge_base_id":"可选精确 ID","knowledge_id":"可选精确 ID"}`；每次最多 200 个任务 ID，重复 ID 会去重。服务端逐个重读任务状态与作用域，仅处理 `pending` 且允许 `cancel` 的任务，并沿用业务取消流程（同步更新文档状态并清理同文档相关任务）。
+
+响应：200 `{"success":true,"cancelled":N,"skipped":N,"failed":N,"results":[{"task_id","status","reason"}]}`；部分任务失败时 `success` 为 `false`，其余任务仍按结果返回。
+
+```bash
+curl -X POST $BASE/api/v1/system/admin/runtime/queues/default/tasks/batch-cancel \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"task_ids":["t-1","t-2"],"knowledge_base_id":"kb-1","knowledge_id":"doc-1"}'
+```
+
 ### DELETE /api/v1/system/admin/runtime/queues/:queue/archived
 
 用途：清空归档任务。

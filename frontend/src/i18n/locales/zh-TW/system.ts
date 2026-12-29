@@ -472,6 +472,21 @@ export default {
           purgeArchivedConfirm: '將從當前佇列免洗移除全部 {count} 條失敗記錄，僅清理佇列裡的失敗任務，不影響運行中或排隊中的任務，也不會回滾已失敗文件的業務狀態。確認清除？',
           purgeArchivedSuccess: '已清除 {count} 條失敗任務',
           purgeArchivedError: '清除失敗任務失敗',
+          batch: {
+            filterPlaceholder: '精確 ID',
+            scopeHint: '篩選條件會精確比對知識庫與文件 ID；最多可選擇 200 個已載入且可安全終止的排隊中任務。',
+            selectLoaded: '選擇已載入（{count}）',
+            cancelSelected: '終止所選（{count}）',
+            confirm: '終止所選的 {count} 個排隊中任務？業務終止操作也會停止同一文件的其他相關任務。',
+            selectTask: '選擇任務 {id}',
+            noMatches: '沒有已載入任務符合目前篩選條件',
+            results: '批次結果',
+            cancelled: '已終止',
+            skipped: '已略過',
+            failed: '失敗',
+            summary: '已終止 {cancelled}，已略過 {skipped}，失敗 {failed}',
+            error: '批次終止任務失敗'
+          },
           stateFilter: '按任務狀態篩選',
           actionError: {
             cancel: '終止任務失敗',

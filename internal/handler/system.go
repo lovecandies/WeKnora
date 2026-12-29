@@ -2247,22 +2247,16 @@ func (h *SystemHandler) mutateRuntimeTask(c *gin.Context, action types.RuntimeTa
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Business cancellation is unavailable"})
 			return
 		}
-		cancelCtx := context.WithValue(c.Request.Context(), types.TenantIDContextKey, task.TenantID)
-		_, err = h.knowledgeSvc.CancelKnowledgeParseAttempt(cancelCtx, task.KnowledgeID, task.ParseAttempt)
-		if err != nil {
-			if isKnowledgeGone(err) {
-				if h.purgeOrphanRuntimeTask(cancelCtx, inspector, queue, taskID, task.KnowledgeID) {
-					logger.Warnf(c.Request.Context(),
-						"cancel runtime queue task queue=%s task=%s: knowledge gone, purged queue record",
-						queue, taskID)
-					auditDetails["orphan_purge"] = "true"
-					auditAction = types.AuditActionSystemQueueTaskCancelled
-					break
-				}
-			}
-			logger.Errorf(c.Request.Context(), "cancel runtime queue task queue=%s task=%s: %v", queue, taskID, err)
+		orphanPurged, cancelErr := h.cancelRuntimeTask(
+			c.Request.Context(), inspector, queue, taskID, task)
+		if cancelErr != nil {
+			logger.Errorf(c.Request.Context(),
+				"cancel runtime queue task queue=%s task=%s: %v", queue, taskID, cancelErr)
 			c.JSON(http.StatusConflict, gin.H{"error": "Task can no longer be cancelled"})
 			return
+		}
+		if orphanPurged {
+			auditDetails["orphan_purge"] = "true"
 		}
 		auditAction = types.AuditActionSystemQueueTaskCancelled
 	case types.RuntimeTaskActionRunNow:
@@ -2295,6 +2289,31 @@ func (h *SystemHandler) mutateRuntimeTask(c *gin.Context, action types.RuntimeTa
 	}
 	h.emitQueueTaskAudit(c.Request.Context(), auditAction, queue, taskID, auditDetails)
 	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// cancelRuntimeTask applies the business cancellation flow shared by single
+// and batch runtime-task actions. It returns orphanPurged when the document
+// row is already gone and its queue record was force-removed.
+func (h *SystemHandler) cancelRuntimeTask(
+	ctx context.Context,
+	inspector interfaces.RuntimeTaskInspector,
+	queue, taskID string,
+	task *types.RuntimeTaskInfo,
+) (orphanPurged bool, err error) {
+	cancelCtx := context.WithValue(ctx, types.TenantIDContextKey, task.TenantID)
+	if _, err = h.knowledgeSvc.CancelKnowledgeParseAttempt(
+		cancelCtx, task.KnowledgeID, task.ParseAttempt); err != nil {
+		if isKnowledgeGone(err) {
+			if h.purgeOrphanRuntimeTask(cancelCtx, inspector, queue, taskID, task.KnowledgeID) {
+				logger.Warnf(ctx,
+					"cancel runtime queue task queue=%s task=%s: knowledge gone, purged queue record",
+					queue, taskID)
+				return true, nil
+			}
+		}
+		return false, err
+	}
+	return false, nil
 }
 
 func isKnowledgeGone(err error) bool {
