@@ -13,7 +13,9 @@
 package openaitranscriptions
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -82,6 +84,30 @@ type response struct {
 	Error  *struct {
 		Message string `json:"message"`
 	} `json:"error"`
+}
+
+// UnmarshalJSON accepts the transcript shapes OpenAI-compatible servers
+// return. The documented shape is an object, but some servers answer a bare
+// JSON string (for example vox-box's FunASR backend when verbose_json is
+// requested); that string is the transcript, not a malformed envelope.
+func (r *response) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '"' {
+		var text string
+		if err := json.Unmarshal(trimmed, &text); err != nil {
+			return err
+		}
+		r.Text = &text
+		return nil
+	}
+
+	type responseAlias response
+	var decoded responseAlias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*r = response(decoded)
+	return nil
 }
 
 // Transcribe sends one audio file.

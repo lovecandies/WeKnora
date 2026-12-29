@@ -209,6 +209,17 @@ func TestSurfacesTheVendorErrorBody(t *testing.T) {
 	assert.Contains(t, err.Error(), "stand-in rejection")
 }
 
+// Some OpenAI-compatible servers answer a bare JSON string instead of the
+// documented {"text": ...} envelope (vox-box's FunASR backend does this for
+// verbose_json). Treat it as the transcript rather than a decode failure.
+func TestBareJSONStringReplyIsTranscript(t *testing.T) {
+	server, _ := serve(t, http.StatusOK, `"  hello from a bare string  "`)
+	out, err := newClient(server.URL, "m", api.TranscriptionsSettings{}).
+		Transcribe(context.Background(), api.TranscriptionRequest{Audio: []byte("RIFF"), FileName: "meeting.wav"})
+	require.NoError(t, err)
+	assert.Equal(t, "hello from a bare string", out.Text)
+}
+
 func TestDoesNotDoubleThePath(t *testing.T) {
 	server, got := serve(t, http.StatusOK, jsonResponse)
 	_, err := newClient(server.URL+"/v1/audio/transcriptions", "m", api.TranscriptionsSettings{}).
