@@ -17,7 +17,7 @@
 | `name` | string | 是（`binding:"required,min=1,max=128"`） | 空间名称 |
 | `description` | string | 否（`binding:"max=512"`） | 描述 |
 
-跨空间超管可提交完整 `types.Tenant`（含 `storage_quota`、`status` 等）。
+跨空间超管与系统管理员可提交完整 `types.Tenant`（含 `storage_quota`、`status` 等），且不受自助创建数量配额限制。
 
 响应：201 `{"success":true,"data":{Tenant}}`（配置允许时可能携带 `api_key`）。自助创建被禁用返回 403（code 2005），超配额返回 429。
 

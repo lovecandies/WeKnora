@@ -88,10 +88,11 @@ func NewTenantHandler(
 // generated server-side by TenantService.CreateTenant so a normal user
 // can't bypass quotas or self-suspend a workspace at create time.
 //
-// Cross-tenant superusers historically posted the full Tenant struct to
-// this endpoint. We keep that path working by binding into the same
-// types.Tenant when CanAccessAllTenants is true (see CreateTenant
-// below), but the recommended shape going forward is name+description.
+// Cross-tenant superusers and system administrators historically posted
+// the full Tenant struct to this endpoint. We keep that path working by
+// binding into the same types.Tenant when the caller is a catalog manager
+// (see CreateTenant below), but the recommended shape going forward is
+// name+description.
 type createTenantRequest struct {
 	Name        string `json:"name" binding:"required,min=1,max=128"`
 	Description string `json:"description" binding:"max=512"`
@@ -220,8 +221,8 @@ func (h *TenantHandler) resolveMaxOwnedTenantsPerUser(ctx context.Context) int {
 // CreateTenant godoc
 // @Summary      创建空间
 // @Description  创建新的空间。任意已登录用户均可调用以建立自己的新工作区，
-// @Description  调用方会被自动设为该空间的 Owner。跨空间超管仍可像以前一样
-// @Description  通过本接口创建任意空间。
+// @Description  调用方会被自动设为该空间的 Owner。系统管理员与跨空间超管不受
+// @Description  自助创建开关限制，仍可通过本接口创建空间（可提交完整空间字段）。
 // @Description  当 tenant.auto_create_api_key（或 WEKNORA_TENANT_AUTO_CREATE_API_KEY）
 // @Description  开启时，会自动创建一个 full_access API Key，并在响应体的 data.api_key 字段返回其明文 token。
 // @Tags         空间管理
@@ -248,12 +249,14 @@ func (h *TenantHandler) CreateTenant(c *gin.Context) {
 	}
 	apiKeyScope, hasAPIKeyScope := types.TenantAPIKeyScopeFromContext(ctx)
 	platformCaller := hasAPIKeyScope && apiKeyScope.IsPlatform()
-	catalogManager := caller.CanAccessAllTenants || platformCaller
+	catalogManager := caller.CanAccessAllTenants || caller.IsSystemAdmin || platformCaller
 
 	// Deployment-level policy: ordinary users may be restricted to joining
 	// existing workspaces by invitation. This check is authoritative; the
 	// frontend capability only improves UX and cannot bypass it. Cross-tenant
-	// superusers retain the catalog-management create path.
+	// superusers and system administrators retain the catalog-management create
+	// path (full Tenant payload, no self-service quota), which does not grant
+	// cross-tenant data access.
 	if !catalogManager &&
 		!resolveTenantSelfServiceCreationEnabled(ctx, h.config, h.systemSettingSvc) {
 		logger.Warnf(ctx, "Self-service tenant creation denied by policy for user %s", caller.ID)
@@ -264,9 +267,10 @@ func (h *TenantHandler) CreateTenant(c *gin.Context) {
 	var tenantData types.Tenant
 
 	if catalogManager {
-		// Backward-compatible path for cross-tenant superusers: accept
-		// the full Tenant payload (status, storage_quota, retriever
-		// engines, configs...) so existing tooling keeps working.
+		// Backward-compatible path for cross-tenant superusers and system
+		// administrators: accept the full Tenant payload (status,
+		// storage_quota, retriever engines, configs...) so existing tooling
+		// keeps working.
 		if err := c.ShouldBindJSON(&tenantData); err != nil {
 			logger.Error(ctx, "Failed to parse request parameters", err)
 			appErr := errors.NewValidationError("Invalid request parameters").WithDetails(err.Error())
@@ -371,9 +375,9 @@ func (h *TenantHandler) CreateTenant(c *gin.Context) {
 		// all proceed, all insert. Re-count AFTER the Owner membership
 		// is committed; if we landed over the cap, roll back this
 		// tenant + its membership so the bound holds in steady state.
-		// We only do this for non-superusers (the only path that has
-		// a cap) — superusers are exempt above.
-		if !caller.CanAccessAllTenants {
+		// We only do this for self-service callers (the only path that has
+		// a cap) — catalog managers are exempt above.
+		if !catalogManager {
 			memberships, listErr := h.memberService.ListByUser(ctx, caller.ID)
 			if listErr != nil {
 				logger.Errorf(ctx, "Post-create quota recount failed for user %s tenant %d: %v",
