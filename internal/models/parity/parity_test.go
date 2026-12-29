@@ -542,6 +542,15 @@ func TestCatalogInvariants(t *testing.T) {
 				if m.Cost != nil {
 					assert.GreaterOrEqual(t, m.Cost.Input, 0.0, "%s: negative input cost", label)
 					assert.GreaterOrEqual(t, m.Cost.Output, 0.0, "%s: negative output cost", label)
+					assert.GreaterOrEqual(t, m.Cost.CacheRead, 0.0, "%s: negative cache read cost", label)
+					assert.GreaterOrEqual(t, m.Cost.CacheWrite, 0.0, "%s: negative cache write cost", label)
+					if m.Cost.Over != nil {
+						assert.Greater(t, m.Cost.Over.PromptTokens, 0, "%s: invalid over prompt_tokens", label)
+						assert.GreaterOrEqual(t, m.Cost.Over.Input, 0.0, "%s: negative over input cost", label)
+						assert.GreaterOrEqual(t, m.Cost.Over.Output, 0.0, "%s: negative over output cost", label)
+						assert.GreaterOrEqual(t, m.Cost.Over.CacheRead, 0.0, "%s: negative over cache read cost", label)
+						assert.GreaterOrEqual(t, m.Cost.Over.CacheWrite, 0.0, "%s: negative over cache write cost", label)
+					}
 				}
 				if m.ID != "" {
 					// Resolve validates the compat object against the model's

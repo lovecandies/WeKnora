@@ -63,10 +63,16 @@ func dimensions(e Event) map[string]string {
 	}
 }
 
+type costTier struct {
+	promptTokens int64
+	rate         Price
+}
+
 type target struct {
 	tenant                   uint64
 	id, name, provider, kind string
 	rate                     Price
+	over                     *costTier
 	vision, shared, fixed    bool
 	replayKey                string
 	window, maxOutput        int
@@ -111,6 +117,15 @@ func describe(tenant uint64, m *types.Model, kind string) target {
 		}
 		t.rate = Price{
 			Currency: currency, Input: c.Input, Output: c.Output, CacheRead: c.CacheRead, CacheWrite: c.CacheWrite,
+		}
+		if over := c.Over; over != nil && over.PromptTokens > 0 {
+			t.over = &costTier{
+				promptTokens: int64(over.PromptTokens),
+				rate: Price{
+					Currency: currency, Input: over.Input, Output: over.Output,
+					CacheRead: over.CacheRead, CacheWrite: over.CacheWrite,
+				},
+			}
 		}
 	}
 	return t

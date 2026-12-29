@@ -26,7 +26,10 @@ func TestRuntimeOwnsDefinitionsAndQueryResults(t *testing.T) {
 	}
 	entry := models.ModelSpec{
 		ID: "sample", Input: []string{"text", "image"},
-		Cost:           &models.ModelCost{Input: 1},
+		Cost: &models.ModelCost{
+			Input: 1,
+			Over:  &models.ModelCostTier{PromptTokens: 100000, Input: 2, Output: 4},
+		},
 		ThinkingLevels: api.ThinkingLevelMap{api.ReasoningHigh: api.StringPtr("high")},
 		Compat:         json.RawMessage(`{"supports_temperature":false}`),
 	}
@@ -34,6 +37,7 @@ func TestRuntimeOwnsDefinitionsAndQueryResults(t *testing.T) {
 	definition.Headers["X-Owner"] = "input mutation"
 	definition.Compat.OpenAICompletions.ExtraBody["nested"].(map[string]any)["value"] = "input mutation"
 	entry.Input[0], entry.Cost.Input = "audio", 99
+	entry.Cost.Over.Input = 99
 
 	p, ok := rt.Get("owned")
 	require.True(t, ok)
@@ -46,6 +50,8 @@ func TestRuntimeOwnsDefinitionsAndQueryResults(t *testing.T) {
 		require.Nil(t, resolved.OpenAICompletions.ExtraBody["nested"].(map[string]any)["empty"])
 		require.Equal(t, []string{"text", "image"}, resolved.Spec.Input)
 		require.Equal(t, float64(1), resolved.Spec.Cost.Input)
+		require.NotNil(t, resolved.Spec.Cost.Over)
+		require.Equal(t, float64(2), resolved.Spec.Cost.Over.Input)
 		require.Equal(t, "high", *resolved.Spec.ThinkingLevels[api.ReasoningHigh])
 		require.False(t, resolved.OpenAICompletions.SupportsTemperature)
 		resolved.Vendor.Headers["X-Owner"] = "resolved mutation"
@@ -56,6 +62,7 @@ func TestRuntimeOwnsDefinitionsAndQueryResults(t *testing.T) {
 	p.Compat.OpenAICompletions.ExtraBody["nested"].(map[string]any)["value"] = "query mutation"
 	for _, entries := range [][]models.ModelSpec{p.Models(), p.ModelsByType(types.ModelTypeKnowledgeQA)} {
 		entries[0].Input[0], entries[0].Cost.Input = "audio", 99
+		entries[0].Cost.Over.Input = 99
 		*entries[0].ThinkingLevels[api.ReasoningHigh] = "changed"
 		entries[0].Compat[0] = 'x'
 	}

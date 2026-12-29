@@ -22,7 +22,7 @@ API key：`manage_models` 或 full-access。
 | `defaultUrls` / `modelTypes` | 按模型类型的默认地址与支持的类型。`defaultUrls` 仅对 Admin+（或 full-access / `manage_tenant_settings` API key）返回，其他调用方为空 |
 | `extraFields` | 厂商额外配置字段定义（`key,label,labels,type,required,default,placeholder,options,model_types,secret`），值存入 `parameters.extra_config` |
 | `credentialLabels` | 部分模型类型下凭证输入框的名称与提示（如火山引擎、LKEAP 重排的 API Key 一栏实为 Access Key ID / SecretId） |
-| `models` | 内置模型目录（`id,name,type,api,reasoning,input,context_window,max_output_tokens,dimension,thinking_levels,cost,source`），`source` 为该模型参数所依据的厂商文档链接 |
+| `models` | 内置模型目录（`id,name,type,api,reasoning,input,context_window,max_output_tokens,dimension,thinking_levels,cost,source`）；`cost` 可含 `over` 长上下文档位（`prompt_tokens` 阈值及整次请求费率），`source` 为该模型参数所依据的厂商文档链接 |
 | `thinking` | 厂商级思考编码摘要（`format`、`levels`） |
 | `order` | 列表排序值 |
 

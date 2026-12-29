@@ -10,11 +10,37 @@ import (
 
 // ModelCost is priced per million tokens, in USD unless Currency says otherwise.
 type ModelCost struct {
-	Input      float64 `json:"input"`
-	Output     float64 `json:"output"`
-	CacheRead  float64 `json:"cache_read,omitempty"`
-	CacheWrite float64 `json:"cache_write,omitempty"`
-	Currency   string  `json:"currency,omitempty"`
+	Input      float64        `json:"input"`
+	Output     float64        `json:"output"`
+	CacheRead  float64        `json:"cache_read,omitempty"`
+	CacheWrite float64        `json:"cache_write,omitempty"`
+	Currency   string         `json:"currency,omitempty"`
+	Over       *ModelCostTier `json:"over,omitempty"`
+}
+
+// ModelCostTier replaces all rates for the whole request once its total prompt
+// tokens exceed PromptTokens. Currency is inherited from the parent ModelCost.
+type ModelCostTier struct {
+	PromptTokens int     `json:"prompt_tokens"`
+	Input        float64 `json:"input"`
+	Output       float64 `json:"output"`
+	CacheRead    float64 `json:"cache_read,omitempty"`
+	CacheWrite   float64 `json:"cache_write,omitempty"`
+}
+
+// ForPromptTokens returns the flat rates that apply to a request with
+// totalPromptTokens prompt tokens (cached reads and writes included).
+// The threshold is exclusive: exactly PromptTokens still uses the base rates.
+func (c ModelCost) ForPromptTokens(totalPromptTokens int) ModelCost {
+	rates := c
+	rates.Over = nil
+	if tier := c.Over; tier != nil && tier.PromptTokens > 0 && totalPromptTokens > tier.PromptTokens {
+		rates.Input = tier.Input
+		rates.Output = tier.Output
+		rates.CacheRead = tier.CacheRead
+		rates.CacheWrite = tier.CacheWrite
+	}
+	return rates
 }
 
 // ModelSpec is one entry of the generated model catalog.

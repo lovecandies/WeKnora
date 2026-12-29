@@ -1401,6 +1401,21 @@ definitions:
         type: number
       output:
         type: number
+      over:
+        $ref: '#/definitions/github_com_Tencent_WeKnora_internal_models.ModelCostTier'
+    type: object
+  github_com_Tencent_WeKnora_internal_models.ModelCostTier:
+    properties:
+      cache_read:
+        type: number
+      cache_write:
+        type: number
+      input:
+        type: number
+      output:
+        type: number
+      prompt_tokens:
+        type: integer
     type: object
   github_com_Tencent_WeKnora_internal_models.ModelSpec:
     properties:

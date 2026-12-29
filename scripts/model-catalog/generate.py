@@ -75,6 +75,17 @@ def generate():
             for field in ("context_window", "max_output_tokens", "dimension"):
                 if field in entry and (type(entry[field]) is not int or entry[field] < 0):
                     raise ValueError(f"invalid {field} in {provider}/{key}")
+            cost = entry.get("cost")
+            if isinstance(cost, dict) and "over" in cost:
+                over = cost["over"]
+                if not isinstance(over, dict):
+                    raise ValueError(f"invalid cost.over in {provider}/{key}")
+                if type(over.get("prompt_tokens")) is not int or over["prompt_tokens"] <= 0:
+                    raise ValueError(f"invalid cost.over.prompt_tokens in {provider}/{key}")
+                for field in ("input", "output", "cache_read", "cache_write"):
+                    value = over.get(field, 0)
+                    if type(value) not in (int, float) or value < 0:
+                        raise ValueError(f"invalid cost.over.{field} in {provider}/{key}")
     return result
 
 

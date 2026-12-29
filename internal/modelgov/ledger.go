@@ -125,15 +125,24 @@ type ticket struct {
 	service  *Service
 	event    Event
 	rate     Price
+	over     *costTier
 	route    Route
 	revision int64
+}
+
+// rateFor selects the whole-request rate tier using total input tokens.
+func (a *ticket) rateFor(u usage) Price {
+	if a.over != nil && a.over.promptTokens > 0 && u.input > a.over.promptTokens {
+		return a.over.rate
+	}
+	return a.rate
 }
 
 func (s *Service) begin(ctx context.Context, t target, reservation usage, seq sequence) (*ticket, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	a := &ticket{target: t, hold: reservation, service: s, rate: t.rate, event: t.event(ctx, s.now())}
+	a := &ticket{target: t, hold: reservation, service: s, rate: t.rate, over: t.over, event: t.event(ctx, s.now())}
 	e := &a.event
 	if seq.primary != "" {
 		e.PrimaryID, e.TriggerReason = seq.primary, seq.reason
@@ -162,8 +171,10 @@ func (s *Service) begin(ctx context.Context, t target, reservation usage, seq se
 		}
 		if price, ok := p.Prices[t.id]; ok {
 			a.rate = price
+			a.over = nil
 		}
-		e.reserve(a.rate, reservation)
+		rate := a.rateFor(reservation)
+		e.reserve(rate, reservation)
 		if a.route.Threshold > 0 {
 			c, err := circuit(tx, *e)
 			if err != nil {
@@ -215,8 +226,9 @@ func (a *ticket) settle(ctx context.Context, u usage, callErr error) error {
 	}
 	e.InputTokens, e.OutputTokens, e.TotalTokens = u.input, u.output, u.total
 	e.CacheRead, e.CacheWrite, e.AudioMS = u.read, u.write, u.audioMS
-	if u.quality != "" || (a.rate.PerCall > 0 && callErr == nil) {
-		e.CostMicros = a.rate.cost(u, false)
+	rate := a.rateFor(u)
+	if u.quality != "" || (rate.PerCall > 0 && callErr == nil) {
+		e.CostMicros = rate.cost(u, false)
 	}
 	// A transport failure or cancellation may still have incurred charges.
 	// Preserve the hold separately from known usage, never label it as reported.

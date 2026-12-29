@@ -509,7 +509,7 @@ func applyPatch(m *models.ModelSpec, p ModelSpecPatch) {
 		m.MaxOutputTokens = p.MaxOutputTokens
 	}
 	if p.Cost != nil {
-		m.Cost = p.Cost
+		m.Cost = configcopy.Clone(p.Cost)
 	}
 	if len(p.ThinkingLevels) > 0 {
 		levels := api.ThinkingLevelMap{}
