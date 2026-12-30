@@ -2,12 +2,45 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/types"
+	secutils "github.com/Tencent/WeKnora/internal/utils"
 	"github.com/mark3labs/mcp-go/mcp"
 )
+
+// optionalStringArg returns a string argument together with whether the caller
+// supplied it. Optional folder arguments use presence semantics: an explicitly
+// empty folder_path means the knowledge base root and must stay distinguishable
+// from an omitted argument.
+func optionalStringArg(req mcp.CallToolRequest, key string) (string, bool, error) {
+	raw, supplied := req.GetArguments()[key]
+	if !supplied {
+		return "", false, nil
+	}
+	value, ok := raw.(string)
+	if !ok {
+		return "", true, fmt.Errorf("%s must be a string", key)
+	}
+	return value, true, nil
+}
+
+// normalizeFolderPathArg canonicalizes a client-supplied folder path with the
+// same validation the upload and move paths apply, since the value ends up
+// rendered as sidebar tree labels. An empty path means the knowledge base root.
+func normalizeFolderPathArg(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	safe, valid := secutils.ValidateInput(trimmed)
+	if !valid {
+		return "", fmt.Errorf("folder_path contains invalid characters")
+	}
+	return types.NormalizeKnowledgeFolderPath(safe), nil
+}
 
 func addDocumentTool() mcp.Tool {
 	return mcp.NewTool(types.MCPEndpointToolAddDocument,
@@ -20,6 +53,9 @@ func addDocumentTool() mcp.Tool {
 		mcp.WithString("url", mcp.Description("Web page or file URL to import instead of content")),
 		mcp.WithBoolean("publish", mcp.Description("For text documents: publish immediately (default true) or keep "+
 			"as draft")),
+		mcp.WithString("folder_path", mcp.Description("Optional folder path relative to the knowledge base root, "+
+			"e.g. \"docs/spec\"; intermediate folders are created on demand. Omit or pass an empty string for "+
+			"the root")),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(true),
 	)
@@ -33,6 +69,21 @@ func updateDocumentTool() mcp.Tool {
 		mcp.WithString("content", mcp.Required(), mcp.Description("New Markdown content")),
 		mcp.WithString("title", mcp.Description("New title; keeps the current title when omitted")),
 		mcp.WithBoolean("publish", mcp.Description("Publish (default true) or keep as draft")),
+		mcp.WithString("folder_path", mcp.Description("Optional folder path relative to the knowledge base root; "+
+			"when supplied the document is moved there (an empty string moves it to the root). Omit to keep "+
+			"the current folder")),
+		mcp.WithDestructiveHintAnnotation(true),
+	)
+}
+
+func moveDocumentTool() mcp.Tool {
+	return mcp.NewTool(types.MCPEndpointToolMoveDocument,
+		mcp.WithDescription("Move a document to a folder inside its knowledge base, or back to the root when "+
+			"folder_path is empty. Folders are derived from paths, so a new path is created on demand. Only the "+
+			"folder classification changes; the document is not re-parsed and its index is unaffected."),
+		mcp.WithString("knowledge_id", mcp.Required(), mcp.Description("Document id")),
+		mcp.WithString("folder_path", mcp.Description("Folder path relative to the knowledge base root, e.g. "+
+			"\"docs/spec\"; omit or pass an empty string to move the document to the root")),
 		mcp.WithDestructiveHintAnnotation(true),
 	)
 }
@@ -70,6 +121,14 @@ func (s *Server) handleAddDocument(ctx context.Context, req mcp.CallToolRequest)
 	if strings.TrimSpace(content) == "" && url == "" {
 		return mcp.NewToolResultError("either content or url is required"), nil
 	}
+	rawFolderPath, _, err := optionalStringArg(req, "folder_path")
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	folderPath, err := normalizeFolderPathArg(rawFolderPath)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
 	kbs, err := s.selectKnowledgeBases(ctx, ep, []string{selector})
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
@@ -99,6 +158,12 @@ func (s *Server) handleAddDocument(ctx context.Context, req mcp.CallToolRequest)
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("failed to add document", err), nil
 	}
+	if folderPath != "" {
+		if _, err := s.knowledgeService.MoveKnowledgeToFolder(ctx, kb.ID, []string{created.ID}, folderPath); err != nil {
+			return mcp.NewToolResultErrorFromErr("failed to file document under folder", err), nil
+		}
+		created.FolderPath = folderPath
+	}
 	return jsonResult(map[string]any{
 		"knowledge_base_id": kb.ID,
 		"document":          summarizeKnowledge(created),
@@ -119,6 +184,17 @@ func (s *Server) handleUpdateDocument(ctx context.Context, req mcp.CallToolReque
 	content := req.GetString("content", "")
 	if strings.TrimSpace(content) == "" {
 		return mcp.NewToolResultError("content is required"), nil
+	}
+	rawFolderPath, folderSupplied, err := optionalStringArg(req, "folder_path")
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	var folderPath string
+	if folderSupplied {
+		folderPath, err = normalizeFolderPathArg(rawFolderPath)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 	}
 	existing, kb, err := s.knowledgeInScope(ctx, ep, knowledgeID)
 	if err != nil {
@@ -141,9 +217,50 @@ func (s *Server) handleUpdateDocument(ctx context.Context, req mcp.CallToolReque
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("failed to update document", err), nil
 	}
+	if folderSupplied {
+		if _, err := s.knowledgeService.MoveKnowledgeToFolder(ctx, kb.ID, []string{updated.ID}, folderPath); err != nil {
+			return mcp.NewToolResultErrorFromErr("failed to move document to folder", err), nil
+		}
+		updated.FolderPath = folderPath
+	}
 	return jsonResult(map[string]any{
 		"document": summarizeKnowledge(updated),
 		"note":     "Re-indexing runs asynchronously.",
+	})
+}
+
+func (s *Server) handleMoveDocument(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ep, err := endpointFromContext(ctx)
+	if err != nil {
+		return mcp.NewToolResultError("unauthorized"), nil
+	}
+	knowledgeID, err := req.RequireString("knowledge_id")
+	if err != nil {
+		return mcp.NewToolResultError("knowledge_id is required"), nil
+	}
+	rawFolderPath, _, err := optionalStringArg(req, "folder_path")
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	folderPath, err := normalizeFolderPathArg(rawFolderPath)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	existing, kb, err := s.knowledgeInScope(ctx, ep, knowledgeID)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	ctx, err = s.scopedKBContext(ctx, kb, types.OrgRoleEditor)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	if _, err := s.knowledgeService.MoveKnowledgeToFolder(ctx, kb.ID, []string{existing.ID}, folderPath); err != nil {
+		return mcp.NewToolResultErrorFromErr("failed to move document", err), nil
+	}
+	existing.FolderPath = folderPath
+	return jsonResult(map[string]any{
+		"document": summarizeKnowledge(existing),
+		"note":     "Only the folder classification changed; the document was not re-parsed.",
 	})
 }
 

@@ -28,6 +28,10 @@ func TestDefaultMCPEndpointToolsExcludesDestructive(t *testing.T) {
 	if _, ok := LookupMCPEndpointTool(MCPEndpointToolDeleteDocument); !ok {
 		t.Fatal("delete_document must be in the catalog")
 	}
+	if def, ok := LookupMCPEndpointTool(MCPEndpointToolMoveDocument); !ok || !def.Destructive ||
+		def.Group != MCPEndpointToolGroupIngest {
+		t.Fatalf("move_document must be a destructive ingest catalog tool, got %+v (present=%v)", def, ok)
+	}
 }
 
 func TestMCPEndpointCapabilitiesForTools(t *testing.T) {

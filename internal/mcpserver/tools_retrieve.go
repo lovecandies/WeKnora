@@ -80,10 +80,14 @@ func grepChunksTool() mcp.Tool {
 
 func listDocumentsTool() mcp.Tool {
 	return mcp.NewTool(types.MCPEndpointToolListDocuments,
-		mcp.WithDescription("List the documents inside one knowledge base with pagination and an optional title "+
-			"keyword filter. Returns document ids that read_document accepts."),
+		mcp.WithDescription("List the documents inside one knowledge base with pagination, an optional title "+
+			"keyword filter and an optional folder filter. Returns document ids that read_document accepts."),
 		mcp.WithString("knowledge_base_id", mcp.Required(), mcp.Description("Knowledge base id or exact name")),
 		mcp.WithString("keyword", mcp.Description("Optional substring to filter document titles")),
+		mcp.WithString("folder_path", mcp.Description("Optional folder path relative to the knowledge base root; "+
+			"an empty string lists only documents directly in the root. Omit to list the whole knowledge base")),
+		mcp.WithBoolean("folder_recursive", mcp.Description("With folder_path: include documents in descendant "+
+			"folders (default false)")),
 		mcp.WithNumber("page", mcp.Description("1-based page number, default 1")),
 		mcp.WithNumber("page_size", mcp.Description("Documents per page, default 20, max 100")),
 		readOnlyEndpointAnnotations(),
@@ -287,6 +291,7 @@ type documentSummary struct {
 	Source      string `json:"source,omitempty"`
 	ParseStatus string `json:"parse_status"`
 	Description string `json:"description,omitempty"`
+	FolderPath  string `json:"folder_path,omitempty"`
 	CreatedAt   string `json:"created_at"`
 	UpdatedAt   string `json:"updated_at"`
 }
@@ -300,6 +305,7 @@ func summarizeKnowledge(k *types.Knowledge) documentSummary {
 		Source:      k.Source,
 		ParseStatus: k.ParseStatus,
 		Description: k.Description,
+		FolderPath:  k.FolderPath,
 		CreatedAt:   k.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
 		UpdatedAt:   k.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"),
 	}
@@ -335,10 +341,26 @@ func (s *Server) handleListDocuments(ctx context.Context, req mcp.CallToolReques
 	if pageSize > maxListPageSize {
 		pageSize = maxListPageSize
 	}
+	rawFolderPath, folderSupplied, err := optionalStringArg(req, "folder_path")
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	filter := types.KnowledgeListFilter{Keyword: strings.TrimSpace(req.GetString("keyword", ""))}
+	if folderSupplied {
+		folderPath, err := normalizeFolderPathArg(rawFolderPath)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		filter.FolderPath = folderPath
+		filter.FolderScope = types.FolderScopeExact
+		if req.GetBool("folder_recursive", false) {
+			filter.FolderScope = types.FolderScopeSubtree
+		}
+	}
 	result, err := s.knowledgeService.ListPagedKnowledgeByKnowledgeBaseID(
 		ctx, kb.ID,
 		&types.Pagination{Page: page, PageSize: pageSize},
-		types.KnowledgeListFilter{Keyword: strings.TrimSpace(req.GetString("keyword", ""))},
+		filter,
 	)
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("failed to list documents", err), nil

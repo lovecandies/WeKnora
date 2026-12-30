@@ -109,7 +109,9 @@ MCP 管理页支持按服务名称和卡片显示的用途说明搜索。搜索�
 | 检索与阅读 | `list_knowledge_bases`、`search_knowledge`、`grep_chunks`、`list_documents`、`read_document` | 知识库参数同时接受 ID 或名称；`search_knowledge` 用 `mode`（hybrid / semantic / keyword）选择检索方式并可设 `limit`（默认 10，上限 30）；`grep_chunks` 保持大小写不敏感的正则语义：从模式里提取字面词作为关键词索引的检索词（没有关键词索引的库改用语义索引取候选），再逐条用正则校验，返回的分块都匹配该模式；不含任何字面词的模式（如 `^\d+$`）会被拒绝；`read_document` 无 `query` 时按 `offset` / `limit` 翻页；传入 `query` 时按空白分词，不区分大小写，同一分块必须包含所有词，顺序不限 |
 | 问答 | `ask` | 只运行端点配置的默认 Agent（客户端不能自选 Agent；未配置时使用内置快速问答），服务端自动建会话，返回带引用的完整回答和 `session_id`，续聊时传回即可；不开启联网搜索 |
 | Wiki | `wiki_search`、`wiki_read_page`、`wiki_index` | 只对开启了 Wiki 的知识库生效；`wiki_search` 的 `query` 保持原有的正则语义（大小写不敏感），不是合法正则的文本按字面匹配；`regex=false` 强制字面匹配，`regex=true` 要求合法正则 |
-| 写入 | `add_document`、`update_document`、`delete_document` | 默认关闭；支持 Markdown 文本或 URL 导入 |
+| 写入 | `add_document`、`update_document`、`move_document`、`delete_document` | 默认关闭；支持 Markdown 文本或 URL 导入；`add_document` 与 `update_document` 可传可选的 `folder_path` 归档到目录，`move_document` 只调整归类、不重新解析文档 |
+
+文档目录（`folder_path`）是相对知识库根的 POSIX 路径（如 `a/b`），目录由路径推导、无需预先创建；省略或空串表示根目录。`add_document` 新建时按 `folder_path` 归档；`update_document` 仅在传入 `folder_path` 时移动（传空串移回根目录，省略则保持原目录）；`move_document` 以 `{knowledge_id, folder_path}` 移动已有文档，不重新解析、不影响索引；`list_documents` 支持可选的 `folder_path`（空串只列根目录文档）与 `folder_recursive`（包含子目录）；`list_documents` 与 `read_document` 的返回在文档位于目录中时带 `folder_path`。省略这些新参数的旧调用行为不变。
 
 `search_knowledge` 可通过可选的 `knowledge_ids` 字符串数组限定文档范围，三种 `mode` 均支持。先用 `list_documents` 或搜索结果取得真实文档 ID，再传入这些 ID；文档过滤在召回和候选数截断之前生效，同库其他文档不会参与此次检索。省略该参数时沿用整库检索。传入时数组必须非空，且不能包含空白 ID；ID 两端空白会被去除，重复 ID 自动去重。
 
